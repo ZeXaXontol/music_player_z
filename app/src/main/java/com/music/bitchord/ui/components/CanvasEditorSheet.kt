@@ -3,6 +3,7 @@ package com.music.bitchord.ui.components
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,6 +33,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -117,23 +120,40 @@ fun CanvasEditorSheet(
 
             if (entry != null) {
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(190.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    CanvasArtworkPlayer(
-                        canvas = entry.artworkFor(song).copy(
-                            zoom = zoom,
-                            offsetX = offsetX,
-                            offsetY = offsetY,
-                        ),
-                        isPlaying = true,
-                        contentMode = CanvasContentMode.CROP,
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                    Box(
+                        modifier = Modifier
+                            .height(320.dp)
+                            .aspectRatio(1080f / 2040f)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .pointerInput(Unit) {
+                                detectDragGestures { change, drag ->
+                                    change.consume()
+                                    offsetX = (offsetX + drag.x / size.width).coerceIn(-0.5f, 0.5f)
+                                    offsetY = (offsetY + drag.y / size.height).coerceIn(-0.5f, 0.5f)
+                                }
+                            },
+                    ) {
+                        CanvasArtworkPlayer(
+                            canvas = entry.artworkFor(song).copy(
+                                zoom = zoom,
+                                offsetX = offsetX,
+                                offsetY = offsetY,
+                            ),
+                            isPlaying = true,
+                            contentMode = CanvasContentMode.CROP,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
+                Text(
+                    text = "Area canvas 1080 × 2040 — geser pratinjau untuk mengatur posisi",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Text(
                     text = entry.file.name,
                     style = MaterialTheme.typography.bodySmall,
