@@ -63,7 +63,7 @@ jobs:
           EOF
 
       - name: Build the dev release APK
-        run: ./gradlew assembleDevRelease
+        run: ./gradlew :app:assembleDevRelease
 
       - name: Upload the dev APK
         uses: actions/upload-artifact@v4
