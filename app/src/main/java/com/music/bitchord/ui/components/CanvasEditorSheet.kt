@@ -65,7 +65,10 @@ fun CanvasEditorSheet(
     val scope = rememberCoroutineScope()
     val revision by CustomCanvasStore.revision.collectAsStateWithLifecycle()
     val key = remember(song) { CustomCanvasStore.keyFor(song) }
-    val entry = remember(revision, key) { CustomCanvasStore.entry(context, key) }
+    val entry = remember(revision, key) { CustomCanvasStore.entryForSong(context, song) }
+    // An entry saved before the title/artist key still lives under its old
+    // video/local key; edits and removal go to that entry, not a new alias.
+    val entryKey = entry?.key ?: key
     val global = remember(revision) { CustomCanvasStore.entry(context, CustomCanvasStore.GLOBAL_KEY) }
     val duration = entry?.durationMs ?: 0L
     val isGif = entry?.mimeType == "image/gif"
@@ -81,7 +84,7 @@ fun CanvasEditorSheet(
     fun save() {
         CustomCanvasStore.update(
             context = context,
-            key = key,
+            key = entryKey,
             trimStartMs = trimStart.roundToLong(),
             trimEndMs = trimEnd.roundToLong(),
             zoom = zoom,
@@ -208,7 +211,7 @@ fun CanvasEditorSheet(
             ) {
                 Button(
                     modifier = Modifier.weight(1f),
-                    onClick = { onPickFile(key) },
+                    onClick = { onPickFile(entryKey) },
                 ) {
                     Text(if (entry == null) "Pilih video/GIF" else "Ganti file")
                 }
@@ -249,7 +252,7 @@ fun CanvasEditorSheet(
                         modifier = Modifier.weight(1f),
                         onClick = {
                             scope.launch {
-                                withContext(Dispatchers.IO) { CustomCanvasStore.remove(context, key) }
+                                withContext(Dispatchers.IO) { CustomCanvasStore.remove(context, entryKey) }
                                 Toast.makeText(context, "Canvas lagu dihapus", Toast.LENGTH_SHORT).show()
                             }
                         },

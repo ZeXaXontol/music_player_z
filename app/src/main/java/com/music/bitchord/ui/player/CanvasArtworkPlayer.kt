@@ -68,8 +68,10 @@ import com.music.bitchord.ui.graphics.smootherStep
 import com.music.bitchord.ui.rememberIsForeground
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.music.bitchord.data.Http
+import com.music.bitchord.data.TrackLog
 import com.music.bitchord.data.canvas.CanvasArtwork
 import com.music.bitchord.data.canvas.CanvasCache
+import com.music.bitchord.data.canvas.CanvasSource
 import com.music.bitchord.data.settings.AppSettings
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -82,6 +84,40 @@ import kotlin.math.roundToInt
 import java.util.Locale
 
 private const val TAG = "CanvasArtworkPlayer"
+
+/**
+ * Where a custom clip last was when the player closed, so reopening continues
+ * instead of restarting from the first frame. Only local clips are remembered;
+ * an upload can be long, and the listener has already chosen it.
+ */
+private object CanvasPlaybackMemory {
+    private const val MAX_AGE_MS = 12 * 60 * 60 * 1000L
+    private const val MAX_ENTRIES = 16
+
+    private class Spot(val positionMs: Long, val recordedAt: Long)
+
+    private val spots = LinkedHashMap<String, Spot>()
+
+    @Synchronized
+    fun remember(url: String, positionMs: Long) {
+        if (positionMs <= 0L) return
+        spots.remove(url)
+        spots[url] = Spot(positionMs, SystemClock.elapsedRealtime())
+        while (spots.size > MAX_ENTRIES) {
+            spots.remove(spots.keys.first())
+        }
+    }
+
+    @Synchronized
+    fun position(url: String): Long {
+        val spot = spots[url] ?: return 0L
+        if (SystemClock.elapsedRealtime() - spot.recordedAt > MAX_AGE_MS) {
+            spots.remove(url)
+            return 0L
+        }
+        return spot.positionMs
+    }
+}
 
 /**
  * How long a clip gets to paint itself onto a surface it was just handed back
@@ -252,6 +288,12 @@ internal fun AndroidCanvasArtworkPlayer(
     // off screen. Not bumped for the first surface of all, which arrives with
     // nothing needing doing to it. See the repaint effect below.
     var surfaceGeneration by remember(canvas) { mutableIntStateOf(0) }
+    // A custom upload that fails to decode is retried rather than being left as
+    // a permanent hole. Surface loss after the player sheet is dismissed can
+    // surface as a decoder error, and re-picking the same file would otherwise
+    // leave the same broken player in place.
+    var restartToken by remember(canvas) { mutableIntStateOf(0) }
+    var retries by remember(canvas) { mutableIntStateOf(0) }
     val currentContentMode by rememberUpdatedState(contentMode)
     val currentAlignPortraitTop by rememberUpdatedState(alignPortraitTop)
     val currentPortraitRevealBounds by rememberUpdatedState(portraitRevealBounds)
@@ -287,6 +329,10 @@ internal fun AndroidCanvasArtworkPlayer(
         val layoutReady = !portrait ||
             (expected != IntSize.Zero && view.width == expected.width && view.height == expected.height)
         if (!layoutReady || (currentContentMode != CanvasContentMode.CROP && !transformed)) return false
+        if (!rendered && canvas.source == CanvasSource.CUSTOM) {
+            TrackLog.i(TAG, "custom canvas first frame: $url")
+            retries = 0
+        }
         rendered = true
         frameTick++
         return true
@@ -330,6 +376,15 @@ internal fun AndroidCanvasArtworkPlayer(
                     lastMediaTimestamp = textureView?.surfaceTexture?.timestamp ?: 0L
                 }
                 rendered = false
+                // A local upload can fail transiently while a player sheet is
+                // being torn down and rebuilt. Retrying the same source is the
+                // only recovery open to it: there is no second rendition.
+                if (canvas.source == CanvasSource.CUSTOM && retries < 3) {
+                    retries++
+                    TrackLog.w(TAG, "custom canvas failed; retry $retries: $url", error)
+                    mainHandler.postDelayed({ if (!teardown.disposed) restartToken++ }, 600L)
+                    return
+                }
                 if (alternate != null && alternate != url) {
                     url = alternate
                 }
@@ -337,6 +392,11 @@ internal fun AndroidCanvasArtworkPlayer(
         }
         player.addListener(listener)
         onDispose {
+            if (nowPlaying && canvas.source == CanvasSource.CUSTOM) {
+                val position = runCatching { player.currentPosition }.getOrDefault(0L)
+                CanvasPlaybackMemory.remember(url, position)
+                TrackLog.i(TAG, "custom canvas disposed at ${position}ms: $url")
+            }
             if (owned?.closed != true) player.removeListener(listener)
             teardown.disposed = true
             if (!nowPlaying) {
@@ -354,7 +414,7 @@ internal fun AndroidCanvasArtworkPlayer(
         }
     }
 
-    LaunchedEffect(url, canvas.clipStartMs, canvas.clipEndMs) {
+    LaunchedEffect(url, canvas.clipStartMs, canvas.clipEndMs, restartToken) {
         if (nowPlaying) lastMediaTimestamp = textureView?.surfaceTexture?.timestamp ?: 0L
         rendered = false
         clipAspect = 0f
@@ -374,13 +434,25 @@ internal fun AndroidCanvasArtworkPlayer(
         }
         // From where a still of this clip was taken, if there is one, so the
         // first frame painted is that still and takes over from it unseen.
-        val startAt = currentStartPositionMs
+        // A reopened custom clip continues from where it was rather than
+        // snapping back to the first frame; that only applies once the song
+        // itself has not asked for a different position.
+        val remembered = if (nowPlaying && canvas.source == CanvasSource.CUSTOM) {
+            CanvasPlaybackMemory.position(url)
+        } else 0L
+        val withinClip = canvas.clipEndMs <= canvas.clipStartMs || remembered < canvas.clipEndMs
+        val startAt = currentStartPositionMs.takeIf { it > 0L }
+            ?: remembered.takeIf { it > 0L && it >= canvas.clipStartMs && withinClip }
+            ?: 0L
         gate.holdingStill = startAt > 0L
         if (nowPlaying) {
             runCatching {
                 player.setMediaItem(item.build(), startAt)
                 player.prepare()
-            }.onFailure { rendered = false }
+            }.onFailure {
+                rendered = false
+                TrackLog.w(TAG, "custom canvas prepare failed: $url", it)
+            }
         } else {
             player.setMediaItem(item.build(), startAt)
             player.prepare()
@@ -410,6 +482,20 @@ internal fun AndroidCanvasArtworkPlayer(
         // as part of the movement rather than as the clip.
         if (play && afterTransition && currentResumeDelayMs > 0L) delay(currentResumeDelayMs)
         player.playWhenReady = play
+    }
+
+    // Keep the custom clip's place without waiting for a clean disposal. A
+    // player closed by the sheet losing its window can be torn down before
+    // onDispose reads a position, and a reopened clip should still continue.
+    LaunchedEffect(player, url, nowPlaying) {
+        if (!nowPlaying || canvas.source != CanvasSource.CUSTOM) return@LaunchedEffect
+        while (isActive) {
+            if (owned?.closed != true) {
+                val position = runCatching { player.currentPosition }.getOrDefault(0L)
+                CanvasPlaybackMemory.remember(url, position)
+            }
+            delay(1_000L)
+        }
     }
 
     // The frame on screen, kept for the caller to stand in for the clip while
@@ -1200,16 +1286,28 @@ internal fun newCanvasDecoder(context: Context): ExoPlayer {
 private fun rememberNowPlayingDecoder(context: Context, teardown: Teardown): NowPlayingCanvasDecoders.Lease? {
     var lease by remember(context) { mutableStateOf<NowPlayingCanvasDecoders.Lease?>(null) }
     LaunchedEffect(context) {
-        // Do not allocate a third player during the apply pass of a layout switch.
-        NowPlayingCanvasDecoders.awaitCapacity()
-        val opened = NowPlayingCanvasDecoders.open(context) ?: return@LaunchedEffect
-        try {
-            lease = opened
-            awaitCancellation()
-        } finally {
-            teardown.disposed = true
-            // The surface stays orphaned until the deferred release has let go of it.
-            opened.close { teardown.releaseOrphan() }
+        while (isActive) {
+            // Do not allocate a third player during the apply pass of a layout switch.
+            NowPlayingCanvasDecoders.awaitCapacity()
+            val opened = NowPlayingCanvasDecoders.open(context)
+            if (opened == null) {
+                // A codec failure used to leave the slot empty for the rest of
+                // this composition, so a player reopened from the mini player
+                // never got its canvas back.
+                TrackLog.w(TAG, "custom canvas decoder unavailable; retrying")
+                delay(300L)
+                continue
+            }
+            try {
+                lease = opened
+                TrackLog.i(TAG, "custom canvas decoder opened")
+                awaitCancellation()
+            } finally {
+                teardown.disposed = true
+                // The surface stays orphaned until the deferred release has let go of it.
+                opened.close { teardown.releaseOrphan() }
+                TrackLog.i(TAG, "custom canvas decoder closed")
+            }
         }
     }
     return lease

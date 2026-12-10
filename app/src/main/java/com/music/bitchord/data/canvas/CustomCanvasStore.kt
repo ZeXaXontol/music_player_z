@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.webkit.MimeTypeMap
+import com.music.bitchord.data.TrackLog
 import com.music.bitchord.data.model.Song
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -55,23 +56,52 @@ object CustomCanvasStore {
 
     private var entries: MutableMap<String, Entry>? = null
 
-    /** A stable key: the provider id when there is one, else the local source identity. */
+    @Volatile
+    private var lastResolution: String? = null
+
+    /**
+     * A stable key: title and artist when both are known, else the provider or
+     * local identity. A video id changes with the selected rendition of the
+     * same track, and a custom Canvas should follow the song, not one cut of
+     * it; a reopened player or a local download used to lose the upload.
+     */
     fun keyFor(song: Song): String {
+        val title = song.title.trim().lowercase()
+        val artist = song.artist.trim().lowercase()
+        if (title.isNotBlank() && artist.isNotBlank()) return "m:$title|$artist"
         val videoId = song.videoId
         if (videoId.isNotBlank()) return "v:$videoId"
         val local = song.localUri ?: song.localPath
         if (!local.isNullOrBlank()) return "l:$local"
-        return "m:${song.title.trim().lowercase()}|${song.artist.trim().lowercase()}"
+        return "m:$title|$artist"
+    }
+
+    /** Keys written before [keyFor] became title/artist first. */
+    private fun legacyKeys(song: Song): List<String> = buildList {
+        if (song.videoId.isNotBlank()) add("v:${song.videoId}")
+        val local = song.localUri ?: song.localPath
+        if (!local.isNullOrBlank()) add("l:$local")
     }
 
     /** Per-track clip, then the global fallback, then null. */
     fun artwork(context: Context, song: Song): CanvasArtwork? {
-        val entry = entry(context, keyFor(song)) ?: entry(context, GLOBAL_KEY) ?: return null
-        return entry.artworkFor(if (entry.key == GLOBAL_KEY) null else song)
+        val entry = entryForSong(context, song) ?: entry(context, GLOBAL_KEY)
+        val resolution = "${song.videoId.takeIf { it.isNotBlank() } ?: song.title}:${entry?.key ?: "none"}"
+        if (resolution != lastResolution) {
+            lastResolution = resolution
+            TrackLog.i("CustomCanvas", "artwork $resolution")
+        }
+        return entry?.artworkFor(if (entry.key == GLOBAL_KEY) null else song)
     }
 
     fun entry(context: Context, key: String): Entry? = synchronized(this) {
         load(context)[key]
+    }
+
+    /** [keyFor]'s entry, falling back to a clip saved under its old video/local key. */
+    fun entryForSong(context: Context, song: Song): Entry? = synchronized(this) {
+        val map = load(context)
+        map[keyFor(song)] ?: legacyKeys(song).firstNotNullOfOrNull { map[it] }
     }
 
     suspend fun import(context: Context, key: String, uri: Uri): Result<Entry> = withContext(Dispatchers.IO) {
