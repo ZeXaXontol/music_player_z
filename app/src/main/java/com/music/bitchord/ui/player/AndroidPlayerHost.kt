@@ -30,6 +30,7 @@ import com.music.bitchord.playback.AutoMixVisualFeed
 import com.music.bitchord.playback.audio.bitperfect.BitPerfectOutput
 import com.music.bitchord.playback.audio.bitperfect.DacVolume
 import com.music.bitchord.playback.cast.CastController
+import com.music.bitchord.playback.smart.TransitionCurve
 import com.music.bitchord.ui.components.backdrop.backdrops.SnapshotBackdrop
 import com.music.bitchord.ui.components.backdrop.backdrops.rememberSnapshotBackdrop
 import com.music.bitchord.ui.components.backdrop.backdrops.snapshotBackdropSource
@@ -128,6 +129,10 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
         override fun setManualMixPosition(seconds: Double) = AppSettings.setManualMixAnchor(seconds)
 
         override fun setManualMixLength(bars: Int) = AppSettings.setManualMixBeats(bars)
+
+        override fun setManualMixCue(seconds: Double) = AppSettings.setManualMixCue(seconds)
+
+        override fun setManualMixCurve(curve: TransitionCurve) = AppSettings.setManualMixCurve(curve)
 
         override fun resetManualMixPosition() = AppSettings.resetManualMixAnchor()
     }

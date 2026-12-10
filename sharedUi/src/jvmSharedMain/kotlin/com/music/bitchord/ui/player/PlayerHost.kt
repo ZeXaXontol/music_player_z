@@ -18,6 +18,7 @@ import com.music.bitchord.data.settings.MixBlend
 import com.music.bitchord.data.settings.MixTransitionView
 import com.music.bitchord.data.settings.TransitionWindow
 import com.music.bitchord.playback.AutoMixVisualState
+import com.music.bitchord.playback.smart.TransitionCurve
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -330,6 +331,10 @@ interface PlayerSettingsSource {
     fun setManualMixPosition(seconds: Double)
     /** Sizes the upcoming blend to [bars] bars of the outgoing grid, and remembers it. */
     fun setManualMixLength(bars: Int)
+    /** Starts the incoming track at [seconds] into it, and remembers it. */
+    fun setManualMixCue(seconds: Double)
+    /** Picks the upcoming pair's fader shape, and remembers it. */
+    fun setManualMixCurve(curve: TransitionCurve)
     /** Hands the upcoming handoff and length back to the automatic planner. */
     fun resetManualMixPosition()
 }

@@ -43,6 +43,8 @@ class ManualMixAnchorTest {
         next: TrackAnalysis,
         anchor: Double?,
         beats: Int? = null,
+        cue: Double? = null,
+        curve: TransitionCurve? = null,
     ) = planTransition(
         analysis = current,
         nextAnalysis = next,
@@ -54,6 +56,8 @@ class ManualMixAnchorTest {
         advanced = true,
         manualMixAnchor = anchor,
         manualMixBeats = beats,
+        manualMixCue = cue,
+        manualMixCurve = curve,
     )
 
     @Test
@@ -130,6 +134,53 @@ class ManualMixAnchorTest {
         assertEquals(8, placedAndSized.transitionBeats)
         // Eight beats at 120 bpm is four seconds, whatever the planner wanted.
         assertEquals(4.0, placedAndSized.fadeSeconds, 1e-6)
+    }
+
+    @Test
+    fun aHandPickedCueMovesOnlyTheIncomingSide() {
+        val current = track("a", 120.0)
+        val next = track("b", 120.0)
+        val auto = plan(current, next, anchor = null)
+        val cued = plan(current, next, anchor = null, cue = 42.0)
+
+        assertEquals(42.0, cued.incomingCueTime, 1e-6)
+        // The outgoing side is untouched: only the entry point moved.
+        assertEquals(auto.transitionStart, cued.transitionStart, 1e-9)
+        assertEquals(auto.transitionEnd, cued.transitionEnd, 1e-9)
+    }
+
+    @Test
+    fun aCuePastTheTrackIsIgnored() {
+        val current = track("a", 120.0)
+        val next = track("b", 120.0)
+        val auto = plan(current, next, anchor = null)
+        assertEquals(auto.incomingCueTime, plan(current, next, anchor = null, cue = next.duration + 5.0).incomingCueTime, 1e-9)
+    }
+
+    @Test
+    fun aHandPickedCurveOverridesTheStyle() {
+        val current = track("a", 120.0, vocal = 0.9)
+        val next = track("b", 120.0, vocal = 0.9)
+
+        val smooth = plan(current, next, anchor = null, curve = TransitionCurve.SMOOTH)
+        assertEquals(TransitionStyle.EQUAL_POWER, smooth.transitionStyle)
+        assertEquals(0.0, smooth.vocalOverlap)
+
+        val duck = plan(current, next, anchor = null, curve = TransitionCurve.VOCAL_DUCK)
+        assertEquals(TransitionStyle.EQUAL_POWER, duck.transitionStyle)
+        assertEquals(1.0, duck.vocalOverlap)
+
+        val swap = plan(current, next, anchor = null, curve = TransitionCurve.BASS_SWAP)
+        assertEquals(TransitionStyle.DJ_BLEND, swap.transitionStyle)
+        assertTrue(swap.bassSwap)
+    }
+
+    @Test
+    fun stretchStaysInsideSixPercent() {
+        assertTrue(stretchReachable(120.0, 124.0))
+        assertTrue(!stretchReachable(120.0, 130.0))
+        assertTrue(stretchReachable(120.0, 115.0))
+        assertTrue(!stretchReachable(120.0, 110.0))
     }
 
     @Test

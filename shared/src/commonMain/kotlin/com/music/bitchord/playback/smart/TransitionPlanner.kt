@@ -146,6 +146,23 @@ enum class TransitionStyle {
 }
 
 /**
+ * A fader shape the listener picked for a pair, overring whatever the planner
+ * would have chosen. [AUTO] is "no override" and is never stored.
+ */
+enum class TransitionCurve {
+    AUTO,
+
+    /** Plain constant-power crossfade; no filter, no bass swap. */
+    SMOOTH,
+
+    /** Keep the outgoing vocal down so the incoming one can enter cleanly. */
+    VOCAL_DUCK,
+
+    /** Hand the low end over on the beat and otherwise leave the blend open. */
+    BASS_SWAP,
+}
+
+/**
  * The gesture used inside an unmatched-tempo [TransitionStyle.DJ_FILTER].
  *
  * This is deterministic per pair rather than random per planner tick: the
@@ -1432,6 +1449,14 @@ fun planTransition(
      * [manualMixAnchor] (or the ranked anchor) puts it; only the overlap moves.
      */
     manualMixBeats: Int? = null,
+    /**
+     * Where the listener starts the incoming track, in incoming-track seconds.
+     * When set — and it fits the track — it wins over the planner's cue, but
+     * the outgoing side's handoff is unchanged.
+     */
+    manualMixCue: Double? = null,
+    /** A fader shape the listener picked for the pair, or null for the planner's. */
+    manualMixCurve: TransitionCurve? = null,
 ): TransitionPlan {
     val plan = planTransitionInner(
         analysis = analysis,
@@ -1448,12 +1473,16 @@ fun planTransition(
         phraseBars = phraseBars,
         manualMixAnchor = manualMixAnchor,
         manualMixBeats = manualMixBeats,
+        manualMixCue = manualMixCue,
+        manualMixCurve = manualMixCurve,
     )
     if (!mixWindow) return plan
     return clampToMixWindow(
         plan,
         length = max(duration.orZero(), trackDurationSeconds(currentTrack)),
         playbackTime = max(0.0, currentTime.orZero()),
+        handEdited = manualMixAnchor != null || manualMixBeats != null ||
+            manualMixCue != null || manualMixCurve != null,
     )
 }
 
@@ -1464,8 +1493,17 @@ fun planTransition(
  * the anchors are ranked — it never lengthens a mix, only refuses to let one start too early or cue
  * too deep into the next track.
  */
-private fun clampToMixWindow(plan: TransitionPlan, length: Double, playbackTime: Double): TransitionPlan {
+private fun clampToMixWindow(
+    plan: TransitionPlan,
+    length: Double,
+    playbackTime: Double,
+    handEdited: Boolean = false,
+): TransitionPlan {
     if (plan.blocked || length <= 0.0) return plan
+    // A hand-edited pair is the listener's arrangement, not the automatic
+    // window's: dragging a cue into the first chorus is the point of the
+    // editor, so the guard stands aside for it.
+    if (handEdited) return plan
     var result = plan
     val earliestStart = (length - MIX_WINDOW_SECONDS).coerceAtLeast(0.0)
     if (result.transitionStart < earliestStart) {
@@ -1498,10 +1536,17 @@ private fun planTransitionInner(
     phraseBars: Int = 0,
     manualMixAnchor: Double? = null,
     manualMixBeats: Int? = null,
+    manualMixCue: Double? = null,
+    manualMixCurve: TransitionCurve? = null,
 ): TransitionPlan {
     val length = max(duration.orZero(), trackDurationSeconds(currentTrack))
     val playbackTime = max(0.0, currentTime.orZero())
     if (length <= 0) return blocked("no-duration")
+
+    val nextLength = max(nextAnalysis.duration.orZero(), trackDurationSeconds(nextTrack))
+    val manualCue = manualMixCue
+        ?.takeIf { it.isFinite() && it >= 0.0 && it < nextLength - 1.0 }
+    val curve = manualMixCurve?.takeIf { it != TransitionCurve.AUTO }
 
     val standardFade = clamp(fadeSeconds, minFadeSeconds, 12.0)
     if (mode != CrossfadeMode.SMART) {
@@ -1563,7 +1608,7 @@ private fun planTransitionInner(
     // A hand-sized overlap skips every branch that picks its own length, but it
     // keeps the ranked anchor unless the listener also placed the handoff.
     val manualBeats = manualMixBeats?.takeIf { it in 1..MAX_ADVANCED_BEATS }
-    val handEdited = manual != null || manualBeats != null
+    val handEdited = manual != null || manualBeats != null || manualCue != null || curve != null
     val preferredMixAnchor = min(length, mixOutAnchor.time)
     val mixAnchor = when {
         manual != null -> manual
@@ -1582,13 +1627,12 @@ private fun planTransitionInner(
             transitionEnd = mixAnchor,
             fadeSeconds = mixAnchor - transitionStart,
             transitionStyle = TransitionStyle.EQUAL_POWER,
-            incomingCueTime = incomingStartPoint(nextAnalysis),
+            incomingCueTime = manualCue ?: incomingStartPoint(nextAnalysis),
+            vocalOverlap = if (curve == TransitionCurve.VOCAL_DUCK) 1.0 else 0.0,
             policyReasons = policy.reasons,
             reason = if (started) "smart-plain-crossfade" else "before-plain-crossfade-window",
         )
     }
-
-    val nextLength = max(nextAnalysis.duration.orZero(), trackDurationSeconds(nextTrack))
 
     // A pair no speed-up can match that also clashes in key or sings on both
     // sides has nothing a DJ gesture can fix: every one of them put two loud,
@@ -1602,7 +1646,7 @@ private fun planTransitionInner(
         val bpm = analysis.bpm.orZero()
         val fade = if (manualBeats != null && bpm > 0) manualBeats * 60.0 / bpm else standardFade
         val transitionStart = max(0.0, exit - fade)
-        val incomingCueTime = incomingStartPoint(nextAnalysis)
+        val incomingCueTime = manualCue ?: incomingStartPoint(nextAnalysis)
         val started = playbackTime >= transitionStart
         return TransitionPlan(
             shouldStart = started,
@@ -1613,14 +1657,18 @@ private fun planTransitionInner(
             transitionStyle = TransitionStyle.EQUAL_POWER,
             incomingCueTime = incomingCueTime,
             incomingHandoffTime = incomingCueTime,
-            vocalOverlap = plannedVocalOverlap(
-                analysis = analysis,
-                nextAnalysis = nextAnalysis,
-                transitionStart = transitionStart,
-                transitionEnd = exit,
-                incomingCueTime = incomingCueTime,
-                incomingPlaybackRate = 1.0,
-            ),
+            vocalOverlap = when (curve) {
+                TransitionCurve.SMOOTH -> 0.0
+                TransitionCurve.VOCAL_DUCK -> 1.0
+                else -> plannedVocalOverlap(
+                    analysis = analysis,
+                    nextAnalysis = nextAnalysis,
+                    transitionStart = transitionStart,
+                    transitionEnd = exit,
+                    incomingCueTime = incomingCueTime,
+                    incomingPlaybackRate = 1.0,
+                )
+            },
             policyReasons = policy.reasons + "unmixable-pair",
             reason = if (started) "smart-unmixable-crossfade" else "before-unmixable-crossfade",
         )
@@ -1680,7 +1728,7 @@ private fun planTransitionInner(
     // outgoing arrangement to chase the incoming one.
     val primary = mixPlan(
         analysis, nextAnalysis, mixAnchor, if (manual != null) "manual" else mixOutAnchor.type, nextLength, traits,
-        manualBeats,
+        manualBeats, manualCue, curve,
     )
     // An exit where the outgoing track is still singing over the incoming one
     // is worth trading for another the analysis ranked, if one halves the
@@ -1703,20 +1751,19 @@ private fun planTransitionInner(
         primary
     }
     val started = playbackTime >= plan.transitionStart
-    return capIncomingSkip(
-        plan.copy(
-            shouldStart = started,
-            policyReasons = policy.reasons,
-            reason = when {
-                manual != null && started -> "smart-manual"
-                manual != null -> "before-smart-manual"
-                started -> plan.reason
-                else -> "before-${plan.reason}"
-            },
-        ),
-        nextAnalysis,
-        nextLength,
+    val finished = plan.copy(
+        shouldStart = started,
+        policyReasons = policy.reasons,
+        reason = when {
+            manual != null && started -> "smart-manual"
+            manual != null -> "before-smart-manual"
+            started -> plan.reason
+            else -> "before-${plan.reason}"
+        },
     )
+    // A hand-picked entry may sit past the automatic skip cap on purpose; only
+    // the planner's own cues are pulled back.
+    return if (handEdited) finished else capIncomingSkip(finished, nextAnalysis, nextLength)
 }
 
 /**
@@ -1732,6 +1779,8 @@ private fun mixPlan(
     nextLength: Double,
     traits: PairTraits?,
     manualBeats: Int? = null,
+    manualCue: Double? = null,
+    curve: TransitionCurve? = null,
 ): TransitionPlan {
     val currentBpm = analysis.bpm.orZero()
     val nextBpm = nextAnalysis.bpm.orZero()
@@ -1827,7 +1876,7 @@ private fun mixPlan(
         }
     val rawIncomingCueTime = incomingStartPoint(nextAnalysis)
 
-    val finalIncomingCueTime: Double
+    var finalIncomingCueTime: Double
     val transitionStart: Double
 
     if (sameBeatBlend && beatSeconds > 0) {
@@ -1872,6 +1921,16 @@ private fun mixPlan(
     }
 
     val alignedOverlap = mixEnd - transitionStart
+    // A hand-picked entry point is the listener's call, anywhere from the
+    // intro to the last chorus; the outgoing handoff stays where the plan put
+    // it, so only the incoming side moves.
+    if (manualCue != null) finalIncomingCueTime = manualCue
+    val planIncomingHandoffTime =
+        if (manualCue != null) {
+            (finalIncomingCueTime + alignedOverlap * incomingPlaybackRate).coerceAtMost(nextLength)
+        } else {
+            incomingHandoffTime
+        }
     val hasBassContent = analysis.lowEnergyCurve.isNotEmpty() || nextAnalysis.lowEnergyCurve.isNotEmpty()
     val measuredVocalOverlap = plannedVocalOverlap(
         analysis = analysis,
@@ -1897,6 +1956,26 @@ private fun mixPlan(
     // and the dry kill under them was heard as the song cutting out.
     val echoSeconds = 0.0
     val resolvedFilterVariant = if (vocalSafeFallback) FilterTransitionVariant.SWEEP else filterVariant
+    // A curve the listener picked wins over the style the tier chose. Smooth
+    // leaves the spectrum alone, Vocal Duck rides the measured collision to
+    // pull the outgoing vocal back, Bass Swap hands the low end over on the
+    // beat.
+    val planStyle = when (curve) {
+        TransitionCurve.SMOOTH, TransitionCurve.VOCAL_DUCK -> TransitionStyle.EQUAL_POWER
+        TransitionCurve.BASS_SWAP -> TransitionStyle.DJ_BLEND
+        else -> if (sameBeatBlend) TransitionStyle.DJ_BLEND else TransitionStyle.DJ_FILTER
+    }
+    val planVocalOverlap = when (curve) {
+        TransitionCurve.SMOOTH -> 0.0
+        // Full separation: the duck is the point of the choice, not an estimate.
+        TransitionCurve.VOCAL_DUCK -> 1.0
+        else -> vocalOverlap
+    }
+    val planBassSwap = when (curve) {
+        TransitionCurve.SMOOTH, TransitionCurve.VOCAL_DUCK -> false
+        TransitionCurve.BASS_SWAP -> true
+        else -> sameBeatBlend || hasBassContent
+    }
     return TransitionPlan(
         markerVisible = true,
         transitionStart = transitionStart,
@@ -1905,21 +1984,21 @@ private fun mixPlan(
         handoffStartSeconds = 0.0,
         handoffDuration = alignedOverlap,
         incomingCueTime = finalIncomingCueTime,
-        incomingHandoffTime = incomingHandoffTime,
+        incomingHandoffTime = planIncomingHandoffTime,
         incomingPlaybackRate = incomingRateFor(incomingPlaybackRate, traits != null),
         outgoingPlaybackRate = outgoingRateFor(incomingPlaybackRate, traits != null),
         pickupSeconds = pickupSeconds,
         transitionBeats = if (manualBeats != null) manualBeats else transitionBeats,
-        bassSwap = sameBeatBlend || hasBassContent,
-        transitionStyle = if (sameBeatBlend) TransitionStyle.DJ_BLEND else TransitionStyle.DJ_FILTER,
+        bassSwap = planBassSwap,
+        transitionStyle = planStyle,
         // The two styles are alternatives, not a scale: a matched pair hands the
         // low end over on a beat and otherwise stays open, while an unmatched
         // pair has no shared grid to hand anything over on and instead pulls the
         // outgoing track behind a closing low-pass. Left at zero on the blend
         // branch so the renderer doesn't do both at once.
-        filterSweep = if (sameBeatBlend) 0.0 else FILTER_SWEEP,
-        filterVariant = if (sameBeatBlend) FilterTransitionVariant.SWEEP else resolvedFilterVariant,
-        vocalOverlap = vocalOverlap,
+        filterSweep = if (planStyle == TransitionStyle.DJ_FILTER) FILTER_SWEEP else 0.0,
+        filterVariant = if (planStyle == TransitionStyle.DJ_FILTER) resolvedFilterVariant else FilterTransitionVariant.SWEEP,
+        vocalOverlap = planVocalOverlap,
         beatSeconds = gridBeatSeconds,
         // Tempo is fixed while audible. Live phase-lock pulses changed
         // AudioTrack playback parameters mid-buffer and cracked on some phones.

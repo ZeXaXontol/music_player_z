@@ -45,6 +45,26 @@ class MixEditMathTest {
     }
 
     @Test
+    fun draggingTheIncomingWaveMovesItsCueEarlier() {
+        val bar = mixBarSeconds(120.0) // 2 s, 200 px at 100 px/s
+        assertEquals(28.0, mixCueAfterDrag(30.0, 200f, 100f, bar, durationSeconds = 180.0), 1e-9)
+        assertEquals(32.0, mixCueAfterDrag(30.0, -200f, 100f, bar, durationSeconds = 180.0), 1e-9)
+    }
+
+    @Test
+    fun anIncomingCueSnapsToBarsAndStaysInsideTheTrack() {
+        val bar = mixBarSeconds(120.0)
+        // A sub-bar drag stays put.
+        assertEquals(30.0, mixCueAfterDrag(30.0, 90f, 100f, bar, 180.0), 1e-9)
+        // A far-left drag parks it at the start, a far-right one short of the end.
+        assertEquals(0.0, mixCueAfterDrag(30.0, 10_000f, 100f, bar, 180.0), 1e-9)
+        assertEquals(179.0, mixCueAfterDrag(30.0, -10_000f, 100f, bar, 180.0), 1e-9)
+        // No tempo or no pixels leaves it alone.
+        assertEquals(30.0, mixCueAfterDrag(30.0, 500f, 100f, 0.0, 180.0), 1e-9)
+        assertEquals(30.0, mixCueAfterDrag(30.0, 500f, 0f, bar, 180.0), 1e-9)
+    }
+
+    @Test
     fun draggingTheLengthChipResizesInBarSteps() {
         // One step per 22 px, from a two-bar blend.
         assertEquals(3, mixBarsAfterDrag(2, 22f, 22f))

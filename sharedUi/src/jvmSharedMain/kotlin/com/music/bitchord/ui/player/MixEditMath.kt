@@ -34,7 +34,26 @@ internal fun mixAnchorAfterDrag(
 }
 
 /**
- * The blend length, in bars, that [totalDx] px of horizontal drag selects from
+ * The incoming cue, in that track's seconds, [totalDx] px of drag away from
+ * [baseCueSeconds]. Dragging the incoming wave right reveals earlier music, so
+ * it moves the cue earlier; the result snaps to whole [barSeconds] bars and is
+ * kept inside the track.
+ */
+internal fun mixCueAfterDrag(
+    baseCueSeconds: Double,
+    totalDx: Float,
+    pxPerSecond: Float,
+    barSeconds: Double,
+    durationSeconds: Double,
+): Double {
+    if (barSeconds <= 0.0 || pxPerSecond <= 0f) return baseCueSeconds
+    val barPx = (barSeconds.toFloat() * pxPerSecond).coerceAtLeast(1f)
+    val bars = (-totalDx / barPx).roundToInt()
+    val max = (durationSeconds - 1.0).coerceAtLeast(0.0)
+    return (baseCueSeconds + bars * barSeconds).coerceIn(0.0, max)
+}
+
+/** The blend length, in bars, that [totalDx] px of horizontal drag selects from
  * [baseBars], one step per [stepPx] px, clamped to [min]..[max]. Dragging right
  * makes the blend longer.
  */

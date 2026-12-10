@@ -18,6 +18,7 @@ import com.music.bitchord.data.sources.SourceKind
 import com.music.bitchord.playback.AutoMixVisualFeed
 import com.music.bitchord.playback.EqLayout
 import com.music.bitchord.playback.EqualizerPreset
+import com.music.bitchord.playback.smart.TransitionCurve
 import com.music.bitchord.ui.player.AutoMixArtworkPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -958,6 +959,19 @@ object AppSettings {
      */
     private val manualMixBeats = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
+    /**
+     * Hand-placed entry points, keyed the same way, as seconds into the *incoming*
+     * track. A pair with no entry here cues the incoming side where the planner
+     * would; setting one lets the listener start the next song anywhere.
+     */
+    private val manualMixCues = java.util.concurrent.ConcurrentHashMap<String, Double>()
+
+    /**
+     * Hand-picked fader shapes, keyed the same way, as [TransitionCurve] names.
+     * Absent means the planner's own style for the pair.
+     */
+    private val manualMixCurves = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     /** The pair the mix popup's controls act on, set by the crossfade controller each tick. */
     @Volatile
     private var manualMixPair: Pair<String, String>? = null
@@ -970,12 +984,50 @@ object AppSettings {
     /** How many beats the listener sized this pair's blend to, or null for the planner's. */
     fun manualMixBeatsFor(outId: String, inId: String): Int? = manualMixBeats[manualMixKey(outId, inId)]
 
+    /** Where the listener starts the incoming track, or null for the planner's cue. */
+    fun manualMixCueFor(outId: String, inId: String): Double? = manualMixCues[manualMixKey(outId, inId)]
+
+    /** The fader shape the listener picked for this pair, or null for the planner's. */
+    fun manualMixCurveFor(outId: String, inId: String): TransitionCurve? =
+        manualMixCurves[manualMixKey(outId, inId)]?.let { name ->
+            runCatching { TransitionCurve.valueOf(name) }.getOrNull()
+        }?.takeIf { it != TransitionCurve.AUTO }
+
     /** Points the popup's controls at the pair the planner is working on now. */
     fun setManualMixPair(outId: String, inId: String) {
         manualMixPair = outId to inId
         val key = manualMixKey(outId, inId)
-        val placed = manualMixAnchors.containsKey(key) || manualMixBeats.containsKey(key)
+        val placed = manualMixAnchors.containsKey(key) || manualMixBeats.containsKey(key) ||
+            manualMixCues.containsKey(key) || manualMixCurves.containsKey(key)
         if (manualMixPlaced.value != placed) manualMixPlaced.value = placed
+    }
+
+    /**
+     * Moves where the current pair's incoming track starts, in incoming-track
+     * seconds, and remembers it. A finite cue at or after the start is kept; the
+     * planner clamps the far end to the track.
+     */
+    fun setManualMixCue(seconds: Double) {
+        val pair = manualMixPair ?: return
+        if (!seconds.isFinite() || seconds < 0.0) return
+        manualMixCues[manualMixKey(pair.first, pair.second)] = seconds
+        if (!manualMixPlaced.value) manualMixPlaced.value = true
+        persistManualMixEdits()
+    }
+
+    /** Picks the current pair's fader shape and remembers it. */
+    fun setManualMixCurve(curve: TransitionCurve) {
+        val pair = manualMixPair ?: return
+        val key = manualMixKey(pair.first, pair.second)
+        if (curve == TransitionCurve.AUTO) {
+            manualMixCurves.remove(key)
+        } else {
+            manualMixCurves[key] = curve.name
+        }
+        val placed = manualMixAnchors.containsKey(key) || manualMixBeats.containsKey(key) ||
+            manualMixCues.containsKey(key) || manualMixCurves.containsKey(key)
+        if (manualMixPlaced.value != placed) manualMixPlaced.value = placed
+        persistManualMixEdits()
     }
 
     /** Moves the current pair's handoff to [seconds] on the outgoing track and remembers it. */
@@ -1006,6 +1058,8 @@ object AppSettings {
         val key = manualMixKey(pair.first, pair.second)
         manualMixAnchors.remove(key)
         manualMixBeats.remove(key)
+        manualMixCues.remove(key)
+        manualMixCurves.remove(key)
         if (manualMixPlaced.value) manualMixPlaced.value = false
         persistManualMixEdits()
     }
@@ -1023,10 +1077,14 @@ object AppSettings {
         val root = JSONObject()
         val keys = HashSet<String>(manualMixAnchors.keys)
         keys.addAll(manualMixBeats.keys)
+        keys.addAll(manualMixCues.keys)
+        keys.addAll(manualMixCurves.keys)
         for (key in keys) {
             val entry = JSONObject()
             manualMixAnchors[key]?.let { entry.put("anchor", it) }
             manualMixBeats[key]?.let { entry.put("beats", it) }
+            manualMixCues[key]?.let { entry.put("cue", it) }
+            manualMixCurves[key]?.let { entry.put("curve", it) }
             root.put(key, entry)
         }
         prefs.edit().putString(KEY_MANUAL_MIX_EDITS, root.toString()).apply()
@@ -1042,6 +1100,8 @@ object AppSettings {
     private fun loadManualMixEdits() {
         manualMixAnchors.clear()
         manualMixBeats.clear()
+        manualMixCues.clear()
+        manualMixCurves.clear()
         val raw = prefs.getString(KEY_MANUAL_MIX_EDITS, null) ?: return
         val root = runCatching { JSONObject(raw) }.getOrNull() ?: return
         val keys = root.keys()
@@ -1055,6 +1115,16 @@ object AppSettings {
             if (entry.has("beats")) {
                 val beats = entry.optInt("beats", 0)
                 if (beats > 0) manualMixBeats[key] = beats
+            }
+            if (entry.has("cue")) {
+                val cue = entry.optDouble("cue", Double.NaN)
+                if (cue.isFinite() && cue >= 0.0) manualMixCues[key] = cue
+            }
+            if (entry.has("curve")) {
+                val name = entry.optString("curve", "")
+                if (runCatching { TransitionCurve.valueOf(name) }.getOrNull()?.let { it != TransitionCurve.AUTO } == true) {
+                    manualMixCurves[key] = name
+                }
             }
         }
     }

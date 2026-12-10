@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -89,6 +90,7 @@ import coil3.compose.LocalPlatformContext
 import coil3.SingletonImageLoader
 import com.music.bitchord.data.settings.MixDeck
 import com.music.bitchord.data.settings.MixTransitionView
+import com.music.bitchord.playback.smart.TransitionCurve
 import com.music.bitchord.sharedui.resources.*
 import com.music.bitchord.ui.components.optimizedHazeEffect
 import com.music.bitchord.ui.utils.containSheetGestures
@@ -140,7 +142,14 @@ private const val BoxStart = ContextFraction / (1f + 2f * ContextFraction)
 private const val BoxEnd = 1f - BoxStart
 
 /** The longest hand-sized blend offered: eight bars, the advanced planner's beat ceiling. */
-private const val MAX_MIX_BARS = 8
+private const val MAX_MIX_BARS = 32
+
+/** The blend lengths the steppers offer, in bars: one phrase up to a long mix. */
+private val MIX_BAR_STEPS = intArrayOf(4, 8, 16, 32)
+
+private fun shorterMixBars(bars: Int): Int = MIX_BAR_STEPS.lastOrNull { it < bars } ?: 1
+
+private fun longerMixBars(bars: Int): Int = MIX_BAR_STEPS.firstOrNull { it > bars } ?: MAX_MIX_BARS
 
 /** Opacity of audio either side of the blend that is not sounding: the incoming lead-in, the outgoing tail. */
 private const val SilentAlpha = 0.32f
@@ -173,6 +182,10 @@ internal fun MixViewPopup(
     onResetPlacement: (() -> Unit)? = null,
     /** Sizes the upcoming blend to this many bars; null hides the length control. */
     onSetLength: ((Int) -> Unit)? = null,
+    /** Starts the incoming track at this incoming-track second; null hides the cue control. */
+    onSetCue: ((Double) -> Unit)? = null,
+    /** Picks the upcoming pair's fader shape; null hides the curve control. */
+    onSetCurve: ((TransitionCurve) -> Unit)? = null,
 ) {
     val progress = PlayerSettings.smartMixProgress.collectAsStateWithLifecycle()
     var shown by remember { mutableStateOf(false) }
@@ -243,6 +256,8 @@ internal fun MixViewPopup(
                     onSetPlacement = onSetPlacement,
                     onResetPlacement = onResetPlacement,
                     onSetLength = onSetLength,
+                    onSetCue = onSetCue,
+                    onSetCurve = onSetCurve,
                 )
             }
         }
@@ -284,6 +299,8 @@ internal fun MixViewContent(
     onSetPlacement: ((Double) -> Unit)? = null,
     onResetPlacement: (() -> Unit)? = null,
     onSetLength: ((Int) -> Unit)? = null,
+    onSetCue: ((Double) -> Unit)? = null,
+    onSetCurve: ((TransitionCurve) -> Unit)? = null,
 ) {
     val sweep = rememberSkeletonSweep(
         view.outgoing.analysing || view.incoming.analysing || view.outgoing.decoding || view.incoming.decoding,
@@ -298,9 +315,20 @@ internal fun MixViewContent(
             sweep = sweep,
             onSetPlacement = onSetPlacement,
             onSetLength = onSetLength,
+            onSetCue = onSetCue,
         )
         Spacer(Modifier.height(12.dp))
         DeckHeader(view.incoming, sweep, Modifier.padding(horizontal = 14.dp))
+        // The incoming side is the listener's too: where it starts, and the
+        // shape the blend rides, both editable before the blend arms.
+        if (!live && onSetCue != null) {
+            Spacer(Modifier.height(12.dp))
+            MixCueControl(view, onSetCue)
+        }
+        if (!live && onSetCurve != null) {
+            Spacer(Modifier.height(10.dp))
+            MixCurveControl(view.curve, onSetCurve)
+        }
         // Only for the upcoming mix, never one already playing, and only once
         // the outgoing tempo is known well enough to size a bar.
         if (!live && onSetPlacement != null && onResetPlacement != null && view.outgoing.bpm > 0) {
@@ -314,6 +342,100 @@ internal fun MixViewContent(
             )
         }
     }
+}
+
+/**
+ * Where the incoming track starts, editable anywhere in it: a full-track
+ * slider that snaps to the incoming grid, plus four-bar nudges. The
+ * outgoing handoff does not move, so this only changes the incoming side.
+ */
+@Composable
+private fun MixCueControl(view: MixTransitionView, onSetCue: (Double) -> Unit) {
+    val bpm = if (view.incoming.bpm > 0) view.incoming.bpm else view.outgoing.bpm
+    val barSeconds = mixBarSeconds(bpm)
+    val duration = view.incoming.durationMs / 1000.0
+    val last = (duration - 1.0).coerceAtLeast(0.0)
+    var value by remember(view.inStart) { mutableFloatStateOf(view.inStart.toFloat().coerceIn(0f, last.toFloat())) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "Next song starts",
+                color = SecondaryText,
+                fontSize = 12.sp,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = cueTime(value.toDouble()),
+                color = FrameColor,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+        if (barSeconds > 0.0 && last > 0.0) {
+            Slider(
+                value = value,
+                onValueChange = { value = it },
+                onValueChangeFinished = {
+                    val bar = (value / barSeconds.toFloat()).roundToInt()
+                    onSetCue((bar * barSeconds).coerceIn(0.0, last))
+                },
+                valueRange = 0f..last.toFloat(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MixPositionChip(
+                    text = "−4 bars",
+                    enabled = true,
+                    active = false,
+                    onClick = { onSetCue((view.inStart - 4 * barSeconds).coerceAtLeast(0.0)) },
+                )
+                MixPositionChip(
+                    text = "+4 bars",
+                    enabled = true,
+                    active = false,
+                    onClick = { onSetCue((view.inStart + 4 * barSeconds).coerceAtMost(last)) },
+                )
+            }
+        }
+    }
+}
+
+/** The fader shapes the listener can pick for a pair, as chips. */
+@Composable
+private fun MixCurveControl(selected: TransitionCurve, onSetCurve: (TransitionCurve) -> Unit) {
+    val options = listOf(
+        TransitionCurve.AUTO to "Auto",
+        TransitionCurve.SMOOTH to "Smooth",
+        TransitionCurve.VOCAL_DUCK to "Vocal duck",
+        TransitionCurve.BASS_SWAP to "Bass swap",
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(text = "Blend style", color = SecondaryText, fontSize = 12.sp)
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            options.forEach { (curve, label) ->
+                MixPositionChip(
+                    text = label,
+                    enabled = true,
+                    active = selected == curve,
+                    onClick = { onSetCurve(curve) },
+                )
+            }
+        }
+    }
+}
+
+private fun cueTime(seconds: Double): String {
+    val whole = seconds.roundToInt().coerceAtLeast(0)
+    return "${whole / 60}:${(whole % 60).toString().padStart(2, '0')}"
 }
 
 /**
@@ -557,14 +679,19 @@ private fun MixDecks(
     sweep: State<Float>,
     onSetPlacement: ((Double) -> Unit)? = null,
     onSetLength: ((Int) -> Unit)? = null,
+    onSetCue: ((Double) -> Unit)? = null,
 ) {
     val outColors = rememberWaveColors(view.outgoing.artworkUrl)
     val inColors = rememberWaveColors(view.incoming.artworkUrl)
     val pending = view.outgoing.analysing || view.incoming.analysing
     val bpm = view.outgoing.bpm
     val barSeconds = mixBarSeconds(bpm)
+    val inBarSeconds = mixBarSeconds(if (view.incoming.bpm > 0) view.incoming.bpm else bpm)
+    val inDurationSeconds = (view.incoming.durationMs / 1000.0).takeIf { it > 0 } ?: 0.0
     val currentOutEnd by rememberUpdatedState(view.outEnd)
     val currentOutStart by rememberUpdatedState(view.outStart)
+    val currentInCue by rememberUpdatedState(view.inStart)
+    val currentInEnd by rememberUpdatedState(view.inEnd)
     // Dragging the waves is a timeline scrub: pull them right and the fixed
     // frame sits on earlier music, so the handoff moves earlier. Steps are whole
     // bars, the same unit the planner snaps the downbeat to.
@@ -590,6 +717,38 @@ private fun MixDecks(
                     if (end != lastEnd) {
                         lastEnd = end
                         onSetPlacement?.invoke(end)
+                    }
+                },
+            )
+        }
+    } else {
+        Modifier
+    }
+    // The incoming deck drags its own timeline: pull the wave right and the
+    // cue sits on earlier music. Whole bars of the incoming grid, anywhere
+    // from the intro to the last chorus.
+    val moveIncoming = if (!live && onSetCue != null && inBarSeconds > 0 && inDurationSeconds > 0) {
+        Modifier.pointerInput(inBarSeconds, inDurationSeconds) {
+            var baseCue = 0.0
+            var totalDx = 0f
+            var lastCue = 0.0
+            var pxPerSecond = 1f
+            detectHorizontalDragGestures(
+                onDragStart = {
+                    baseCue = currentInCue
+                    val span = (currentInEnd - currentInCue).coerceAtLeast(0.5)
+                    val context = span * ContextFraction
+                    pxPerSecond = (size.width / ((span + 2 * context).toFloat())).coerceAtLeast(1f)
+                    totalDx = 0f
+                    lastCue = baseCue
+                },
+                onHorizontalDrag = { change, dx ->
+                    change.consume()
+                    totalDx += dx
+                    val cue = mixCueAfterDrag(baseCue, totalDx, pxPerSecond, inBarSeconds, inDurationSeconds)
+                    if (cue != lastCue) {
+                        lastCue = cue
+                        onSetCue?.invoke(cue)
                     }
                 },
             )
@@ -632,6 +791,16 @@ private fun MixDecks(
                 )
             }
         }
+        // A drag target over just the incoming deck, so moving its wave edits
+        // the cue rather than the outgoing handoff.
+        Box(
+            Modifier
+                .align(Alignment.TopStart)
+                .offset(y = DecksHeight - DeckBottomInset - DeckHeight)
+                .fillMaxWidth()
+                .height(DeckHeight)
+                .then(moveIncoming),
+        )
         // The blend's length, now a control as well as a readout: drag it or use
         // the little steppers to resize the mix by whole bars.
         val beats = view.beats
@@ -680,7 +849,7 @@ private fun MixDecks(
                 SkeletonBlock(sweep, Modifier.width(44.dp).height(13.dp))
             } else {
                 if (canResize) {
-                    LengthStep("−") { onSetLength?.invoke((bars - 1).coerceAtLeast(1)) }
+                    LengthStep("−") { onSetLength?.invoke(shorterMixBars(bars)) }
                 }
                 Text(
                     text = when {
@@ -694,7 +863,7 @@ private fun MixDecks(
                     modifier = Modifier.padding(horizontal = 6.dp),
                 )
                 if (canResize) {
-                    LengthStep("+") { onSetLength?.invoke((bars + 1).coerceAtMost(MAX_MIX_BARS)) }
+                    LengthStep("+") { onSetLength?.invoke(longerMixBars(bars)) }
                 }
             }
         }
@@ -1076,5 +1245,7 @@ internal fun MixViewOverlay(hazeState: HazeState) {
         onSetPlacement = { seconds -> PlayerSettings.setManualMixPosition(seconds) },
         onResetPlacement = { PlayerSettings.resetManualMixPosition() },
         onSetLength = { bars -> PlayerSettings.setManualMixLength(bars) },
+        onSetCue = { seconds -> PlayerSettings.setManualMixCue(seconds) },
+        onSetCurve = { curve -> PlayerSettings.setManualMixCurve(curve) },
     )
 }

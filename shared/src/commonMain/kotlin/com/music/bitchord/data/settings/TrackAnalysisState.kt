@@ -1,5 +1,7 @@
 package com.music.bitchord.data.settings
 
+import com.music.bitchord.playback.smart.TransitionCurve
+
 /*
  * Shared between the Android and desktop players: both run the same analyser
  * and both report the same states from it, so the vocabulary lives in one
@@ -121,8 +123,10 @@ class MixTransitionView(
     val fadeIn: FloatArray,
     /** Where in the blend, 0..1, the low end changes hands; negative when it does not. */
     val bassSwapAt: Float = -1f,
+    /** The fader shape the listener picked for this pair, or [TransitionCurve.AUTO]. */
+    val curve: TransitionCurve = TransitionCurve.AUTO,
 ) {
     fun withDecks(outgoing: MixDeck, incoming: MixDeck) = MixTransitionView(
-        outgoing, incoming, outStart, outEnd, inStart, inEnd, beats, beatMarks, fadeOut, fadeIn, bassSwapAt,
+        outgoing, incoming, outStart, outEnd, inStart, inEnd, beats, beatMarks, fadeOut, fadeIn, bassSwapAt, curve,
     )
 }

@@ -32,6 +32,7 @@ import com.music.bitchord.playback.smart.MixWaveform
 import com.music.bitchord.playback.smart.TrackAnalysis
 import com.music.bitchord.playback.smart.TransitionPlan
 import com.music.bitchord.playback.smart.TransitionStyle
+import com.music.bitchord.playback.smart.TransitionCurve
 import com.music.bitchord.playback.smart.TransitionTrackInfo
 import com.music.bitchord.playback.smart.echoTailSeconds
 import com.music.bitchord.playback.smart.planTransition
@@ -1189,6 +1190,8 @@ class CrossfadeController(
         AppSettings.setManualMixPair(currentItem.mediaId, nextItem.mediaId)
         val manualMixAnchor = AppSettings.manualMixAnchorFor(currentItem.mediaId, nextItem.mediaId)
         val manualMixBeats = AppSettings.manualMixBeatsFor(currentItem.mediaId, nextItem.mediaId)
+        val manualMixCue = AppSettings.manualMixCueFor(currentItem.mediaId, nextItem.mediaId)
+        val manualMixCurve = AppSettings.manualMixCurveFor(currentItem.mediaId, nextItem.mediaId)
 
         val plan = planTransition(
             analysis = currentAnalysis,
@@ -1202,6 +1205,8 @@ class CrossfadeController(
             advanced = advanced,
             manualMixAnchor = manualMixAnchor,
             manualMixBeats = manualMixBeats,
+            manualMixCue = manualMixCue,
+            manualMixCurve = manualMixCurve,
         )
         // One line per distinct verdict rather than one per 250ms tick, so the
         // log says what the planner decided for this pair without burying it.
@@ -2282,9 +2287,10 @@ class CrossfadeController(
         )
 
         val ids = currentItem.mediaId to nextItem.mediaId
+        val curve = AppSettings.manualMixCurveFor(ids.first, ids.second) ?: TransitionCurve.AUTO
         val key = "${ids.first}|${ids.second}|${round(outStart * 20)}|${round(outEnd * 20)}|${round(inStart * 20)}|" +
             "$beats|$currentAnalysing|$nextAnalysing|${currentAnalysis.bpm}|${nextAnalysis.bpm}|" +
-            "${currentAnalysis.key}|${nextAnalysis.key}|${plan.transitionStyle}|${plan.bassSwap}"
+            "${currentAnalysis.key}|${nextAnalysis.key}|${plan.transitionStyle}|${plan.bassSwap}|$curve"
         if (key == mixPreviewKey && mixPreviewIds == ids && AppSettings.smartMixPreview.value != null) return
         mixPreviewKey = key
 
@@ -2337,6 +2343,7 @@ class CrossfadeController(
                     planned.bassSwap -> planned.swapAtF
                     else -> -1f
                 },
+                curve = curve,
             ),
             ids,
         )
@@ -2405,6 +2412,7 @@ class CrossfadeController(
 
         AppSettings.smartMixProgress.value = 0f
         mixViewIds = outItem.mediaId to inItem.mediaId
+        val curve = AppSettings.manualMixCurveFor(outItem.mediaId, inItem.mediaId) ?: TransitionCurve.AUTO
         // The blend is the picture from here; a popup opened on the plan moves onto it.
         AppSettings.smartMixPreview.value = null
         mixPreviewIds = null
@@ -2426,6 +2434,7 @@ class CrossfadeController(
                 render.bassSwap -> render.swapAtF
                 else -> -1f
             },
+            curve = curve,
         )
         republishWaves()
     }
