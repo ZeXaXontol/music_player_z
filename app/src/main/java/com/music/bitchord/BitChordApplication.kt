@@ -154,9 +154,6 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         // The durable scrobble queue: it has to be open before the first listen
         // can be accepted, and delivery starts from the flush below.
         ScrobbleRetry.install(this)
-        // After AppSettings: fetches Automix's models as soon as Automix is on,
-        // rather than waiting for the first song it would mix.
-        com.music.bitchord.playback.smart.AutomixModels.install(this)
         // Restores the addon token, so the first search after a process restart
         // doesn't have to attest the device again.
         com.music.bitchord.data.sources.addon.AddonAuth.init(this)

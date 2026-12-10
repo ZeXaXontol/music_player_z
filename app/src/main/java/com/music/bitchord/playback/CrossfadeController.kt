@@ -1085,7 +1085,6 @@ class CrossfadeController(
         // measurement is the same either way, so it may as well be made during
         // the loop rather than after it.
         if (player.repeatMode == Player.REPEAT_MODE_ONE) {
-            if (AppSettings.smartFadeEnabled.value) requestAnalysisAround(player, duration)
             // Stale otherwise: the marker would keep describing the transition
             // planned for this pair before the loop went on, at a point the
             // playhead now runs past on every lap without anything happening.
@@ -1093,15 +1092,9 @@ class CrossfadeController(
             return
         }
 
-        // Automix is its own on/off, independent of the manual crossfade
-        // length: it decides its own duration from each pair of tracks (beats,
-        // tempo, structure), so requiring a nonzero [AppSettings.crossfadeSeconds]
-        // first would tie an automatic feature to a manual one it doesn't use.
-        if (AppSettings.smartFadeEnabled.value) {
-            considerSmartTransition(duration)
-            return
-        }
-
+        // Automix has been removed: transitions are always the ordinary
+        // configured crossfade. The smart planner is left unreachable on
+        // purpose so no pair is ever analysed or blended behind the user's back.
         if (configuredFadeMs() <= 0L) return
         // Repeat-all over a one-item queue resolves "next" to the current item:
         // blending it would be the same recording played against itself.

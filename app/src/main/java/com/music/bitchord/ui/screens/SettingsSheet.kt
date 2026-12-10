@@ -164,9 +164,6 @@ import com.music.bitchord.data.settings.OutputPcmMode
 import com.music.bitchord.data.settings.BitPerfectMode
 import com.music.bitchord.playback.AudioOutputStatus
 import com.music.bitchord.playback.audio.bitperfect.BitPerfectOutput
-import com.music.bitchord.data.settings.AutomixPerformanceMode
-import com.music.bitchord.playback.smart.AutomixEngine
-import com.music.bitchord.playback.smart.AutomixModels
 import com.music.bitchord.R
 import com.music.bitchord.data.sources.DeviceCodecs
 import com.music.bitchord.data.settings.AudioQuality
@@ -236,9 +233,6 @@ fun SettingsScreen(
     val cellularQuality by AppSettings.audioQualityCellular.collectAsStateWithLifecycle()
     val metered by AppSettings.meteredConnection.collectAsStateWithLifecycle()
     val crossfade by AppSettings.crossfadeSeconds.collectAsStateWithLifecycle()
-    val smartFade by AppSettings.smartFadeEnabled.collectAsStateWithLifecycle()
-    val automixModels by AutomixModels.state.collectAsStateWithLifecycle()
-    val automixPerformance by AppSettings.automixPerformanceMode.collectAsStateWithLifecycle()
     val skipSilence by AppSettings.skipSilence.collectAsStateWithLifecycle()
     val sleepTimerFadeOut by AppSettings.sleepTimerFadeOut.collectAsStateWithLifecycle()
     val dolbyAtmos by AppSettings.dolbyAtmos.collectAsStateWithLifecycle()
@@ -356,7 +350,6 @@ fun SettingsScreen(
     var importStatus by remember { mutableStateOf<String?>(null) }
     var confirmImport by remember { mutableStateOf(false) }
     var confirmClearSongCache by remember { mutableStateOf(false) }
-    var confirmDeleteAutomixModel by remember { mutableStateOf(false) }
     var showPerformanceWarning by remember { mutableStateOf(false) }
     var showPerformanceConfirmation by remember { mutableStateOf(false) }
     val backupScope = rememberCoroutineScope()
@@ -803,156 +796,18 @@ fun SettingsScreen(
                     )
                 }
             }
-            // Automix decides its own length from each pair of tracks —
-            // tempo, key, structure — so it replaces the manual slider rather
-            // than needing it set to anything first.
-            if (!smartFade) {
-                val crossfadeTitle = stringResource(R.string.crossfade)
-                row(crossfadeTitle, "fade", "gapless") {
-                    BypassedByBitPerfect(bitPerfectReady) {
-                        SliderRow(
-                            icon = SfIcons.Waves,
-                            title = crossfadeTitle,
-                            subtitle = stringResource(R.string.crossfade_subtitle),
-                            value = if (crossfade == 0) stringResource(R.string.off) else "${crossfade}s",
-                            sliderValue = crossfade.toFloat(),
-                            onSliderValue = { AppSettings.setCrossfadeSeconds(it.roundToInt()) },
-                            valueRange = 0f..12f,
-                            steps = 11,
-                        )
-                    }
-                }
-            }
-            val automixTitle = stringResource(R.string.automix)
-            val artTransitionTitle = stringResource(R.string.automix_art_transition)
-            val miniArtTransitionTitle = stringResource(R.string.automix_mini_art_transition)
-            row(
-                automixTitle, "crossfade", "smart fade", "mix",
-                artTransitionTitle.takeIf { smartFade }, miniArtTransitionTitle.takeIf { smartFade },
-            ) {
+            val crossfadeTitle = stringResource(R.string.crossfade)
+            row(crossfadeTitle, "fade", "gapless") {
                 BypassedByBitPerfect(bitPerfectReady) {
-                    SettingsRow(
-                        icon = SfIcons.AutoAwesome,
-                        title = automixTitle,
-                        subtitle = stringResource(
-                            if (smartFade) R.string.automix_enabled_subtitle else R.string.automix_disabled_subtitle,
-                        ),
-                        trailing = {
-                            IosSwitch(
-                                checked = smartFade,
-                                onCheckedChange = AppSettings::setSmartFadeEnabled,
-                            )
-                        },
-                        onClick = { AppSettings.setSmartFadeEnabled(!smartFade) },
-                    )
-                    if (smartFade) {
-                        val artwork by AppSettings.autoMixArtwork.collectAsStateWithLifecycle()
-                        SettingsSubRow(
-                            title = artTransitionTitle,
-                            subtitle = stringResource(R.string.automix_art_transition_subtitle),
-                            checked = artwork.artTransition,
-                            onCheckedChange = AppSettings::setAutoMixArtTransition,
-                            enabled = !bitPerfectReady,
-                            subtitleEndPadding = 12.dp,
-                        )
-                        SettingsSubRow(
-                            title = miniArtTransitionTitle,
-                            subtitle = stringResource(R.string.automix_mini_art_transition_subtitle),
-                            checked = artwork.miniPlayerTransition,
-                            onCheckedChange = AppSettings::setAutoMixMiniPlayerTransition,
-                            enabled = !bitPerfectReady,
-                            titleMaxLines = 2,
-                            subtitleEndPadding = 12.dp,
-                        )
-                    }
-                }
-            }
-            // The weights Automix analyses with live outside the APK (see
-            // AutomixModels): switching Automix on fetches them by itself,
-            // and this row lets them be fetched ahead of time, retried after
-            // a failure, or removed to free the space.
-            val automixModelTitle = stringResource(R.string.automix_model)
-            row(automixModelTitle, "automix", "model", "download", "storage", "free space") {
-                val modelMb = (AutomixModels.totalBytes / 1_000_000).toInt()
-                when (val model = automixModels) {
-                    is AutomixModels.State.Downloading -> SettingsRow(
-                        icon = SfIcons.Download,
-                        title = automixModelTitle,
-                        subtitle = stringResource(
-                            R.string.automix_models_downloading,
-                            modelMb,
-                            (model.fraction * 100).toInt(),
-                        ),
-                    )
-                    // The action sits under the description rather than on the
-                    // right, where it squeezed the title and the text.
-                    AutomixModels.State.Failed -> SettingsRow(
-                        icon = SfIcons.Download,
-                        title = automixModelTitle,
-                        subtitleContent = {
-                            SubtitleWithAction(
-                                stringResource(R.string.automix_models_failed),
-                                stringResource(R.string.retry),
-                            )
-                        },
-                        onClick = AutomixModels::download,
-                        trailing = {},
-                    )
-                    AutomixModels.State.Ready -> SettingsRow(
-                        icon = SfIcons.Downloaded,
-                        title = automixModelTitle,
-                        subtitleContent = {
-                            SubtitleWithAction(
-                                stringResource(R.string.automix_model_ready, modelMb),
-                                stringResource(R.string.delete),
-                                actionColor = MaterialTheme.colorScheme.error,
-                            )
-                        },
-                        onClick = { confirmDeleteAutomixModel = true },
-                        trailing = {},
-                    )
-                    AutomixModels.State.Missing -> SettingsRow(
-                        icon = SfIcons.Download,
-                        title = automixModelTitle,
-                        subtitleContent = {
-                            SubtitleWithAction(
-                                stringResource(R.string.automix_model_missing),
-                                stringResource(R.string.automix_model_download, modelMb),
-                            )
-                        },
-                        onClick = AutomixModels::download,
-                        trailing = {},
-                    )
-                }
-            }
-            // The cue finder is the other half of "Automix model": the models
-            // are the ears, this is how they are read. Placed directly under
-            // the model row because that is where the user looks for it.
-            val automixEngineTitle = stringResource(R.string.automix_engine)
-            row(automixEngineTitle, "automix", "engine", "model", "cue") {
-                val engine by AppSettings.automixEngine.collectAsStateWithLifecycle()
-                SettingsRow(
-                    icon = SfIcons.Tune,
-                    title = automixEngineTitle,
-                    subtitle = stringResource(R.string.automix_engine_subtitle),
-                    value = stringResource(
-                        when (engine) {
-                            AutomixEngine.LITE -> R.string.automix_engine_lite
-                            AutomixEngine.GITHUB -> R.string.automix_engine_github
-                        },
-                    ),
-                    onClick = { onOpenChoice(SettingsChoiceKind.AUTOMIX_ENGINE) },
-                )
-            }
-            val automixPerformanceTitle = stringResource(R.string.automix_performance)
-            row(automixPerformanceTitle, "cpu", "battery") {
-                BypassedByBitPerfect(bitPerfectReady) {
-                    SettingsRow(
-                        icon = SfIcons.Tune,
-                        title = automixPerformanceTitle,
-                        subtitle = stringResource(R.string.automix_performance_subtitle),
-                        value = automixPerformance.localizedLabel(),
-                        onClick = { onOpenChoice(SettingsChoiceKind.AUTOMIX_PERFORMANCE) },
+                    SliderRow(
+                        icon = SfIcons.Waves,
+                        title = crossfadeTitle,
+                        subtitle = stringResource(R.string.crossfade_subtitle),
+                        value = if (crossfade == 0) stringResource(R.string.off) else "${crossfade}s",
+                        sliderValue = crossfade.toFloat(),
+                        onSliderValue = { AppSettings.setCrossfadeSeconds(it.roundToInt()) },
+                        valueRange = 0f..12f,
+                        steps = 11,
                     )
                 }
             }
@@ -2027,37 +1882,6 @@ fun SettingsScreen(
         )
     }
 
-    // Deleting also turns Automix off: left on, its next analysis pass would
-    // simply download the model again.
-    if (confirmDeleteAutomixModel) {
-        AlertDialog(
-            onDismissRequest = { confirmDeleteAutomixModel = false },
-            title = { Text(stringResource(R.string.automix_model_delete_title)) },
-            text = {
-                Text(
-                    stringResource(
-                        R.string.automix_model_delete_warning,
-                        (AutomixModels.totalBytes / 1_000_000).toInt(),
-                    ),
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmDeleteAutomixModel = false
-                    AppSettings.setSmartFadeEnabled(false)
-                    AutomixModels.delete()
-                }) {
-                    Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDeleteAutomixModel = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
-        )
-    }
-
     // Asked before the picker opens rather than after a file is chosen: the
     // thing being confirmed is that this device's own history is about to be
     // thrown away, and that is true whichever file gets picked.
@@ -2312,15 +2136,6 @@ private fun AppFont.description(): String = stringResource(
     when (this) {
         AppFont.DEFAULT -> R.string.font_default_subtitle
         AppFont.LEGACY -> R.string.font_legacy_subtitle
-    },
-)
-
-@Composable
-private fun AutomixPerformanceMode.localizedLabel(): String = stringResource(
-    when (this) {
-        AutomixPerformanceMode.EFFICIENT -> R.string.automix_mode_efficient
-        AutomixPerformanceMode.BALANCED -> R.string.automix_mode_balanced
-        AutomixPerformanceMode.PERFORMANCE -> R.string.automix_mode_performance
     },
 )
 
@@ -3107,8 +2922,6 @@ enum class SettingsChoiceKind(@param:StringRes val title: Int) {
     AUDIO_QUALITY_WIFI(R.string.on_wifi),
     AUDIO_QUALITY_CELLULAR(R.string.on_mobile_data),
     DOWNLOAD_QUALITY(R.string.download_quality),
-    AUTOMIX_ENGINE(R.string.automix_engine),
-    AUTOMIX_PERFORMANCE(R.string.automix_performance),
     BIT_PERFECT(R.string.bit_perfect_output),
     FONT(R.string.font),
 }
@@ -3187,56 +3000,6 @@ fun SettingsChoicePage(
                     footer = stringResource(R.string.download_quality_dialog_subtitle),
                 ) { quality ->
                     AppSettings.setDownloadQuality(quality)
-                    onChosen()
-                }
-            }
-
-            SettingsChoiceKind.AUTOMIX_ENGINE -> {
-                val selected by AppSettings.automixEngine.collectAsStateWithLifecycle()
-                ChoiceGroup(
-                    options = AutomixEngine.entries,
-                    selected = selected,
-                    label = {
-                        stringResource(
-                            when (it) {
-                                AutomixEngine.LITE -> R.string.automix_engine_lite
-                                AutomixEngine.GITHUB -> R.string.automix_engine_github
-                            },
-                        )
-                    },
-                    detail = {
-                        stringResource(
-                            when (it) {
-                                AutomixEngine.LITE -> R.string.automix_engine_lite_subtitle
-                                AutomixEngine.GITHUB -> R.string.automix_engine_github_subtitle
-                            },
-                        )
-                    },
-                    footer = stringResource(R.string.automix_engine_footer),
-                ) { engine ->
-                    AppSettings.setAutomixEngine(engine)
-                    onChosen()
-                }
-            }
-
-            SettingsChoiceKind.AUTOMIX_PERFORMANCE -> {
-                val selected by AppSettings.automixPerformanceMode.collectAsStateWithLifecycle()
-                ChoiceGroup(
-                    options = AutomixPerformanceMode.entries,
-                    selected = selected,
-                    label = { it.localizedLabel() },
-                    detail = {
-                        stringResource(
-                            when (it) {
-                                AutomixPerformanceMode.EFFICIENT -> R.string.automix_mode_efficient_subtitle
-                                AutomixPerformanceMode.BALANCED -> R.string.automix_mode_balanced_subtitle
-                                AutomixPerformanceMode.PERFORMANCE -> R.string.automix_mode_performance_subtitle
-                            },
-                        )
-                    },
-                    footer = stringResource(R.string.automix_performance_warning),
-                ) { mode ->
-                    AppSettings.setAutomixPerformanceMode(mode)
                     onChosen()
                 }
             }

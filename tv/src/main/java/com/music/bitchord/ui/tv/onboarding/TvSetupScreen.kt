@@ -242,7 +242,6 @@ private fun TvSignInStep(viewModel: MainViewModel, onContinue: () -> Unit) {
 private fun TvPreferencesStep(onContinue: () -> Unit) {
     val lyrics by AppSettings.syncedLyrics.collectAsState()
     val canvas by AppSettings.animatedCanvas.collectAsState()
-    val automix by AppSettings.smartFadeEnabled.collectAsState()
     val spatial by TvSettings.spatialAudioEnabled.collectAsState()
 
     TvSetupPage(
@@ -263,11 +262,6 @@ private fun TvPreferencesStep(onContinue: () -> Unit) {
                     title = "Motion Artwork",
                     value = if (canvas) "On" else "Off",
                     onClick = { AppSettings.setAnimatedCanvas(!canvas) },
-                )
-                TvListRow(
-                    title = "Automix",
-                    value = if (automix) "On" else "Off",
-                    onClick = { AppSettings.setSmartFadeEnabled(!automix) },
                 )
                 TvListRow(
                     title = "Spatial Audio",
