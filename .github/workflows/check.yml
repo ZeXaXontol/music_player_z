@@ -65,13 +65,14 @@ jobs:
       - name: Build the dev release APK
         run: ./gradlew :app:assembleDevRelease
 
+      - name: List the release APKs
+        run: find app/build/outputs/apk/dev/release -maxdepth 1 -name '*.apk' -printf '%f %s bytes\n'
+
       - name: Upload the dev APK
         uses: actions/upload-artifact@v4
         with:
           name: zexa-dev-release
-          path: |
-            app/build/outputs/apk/dev/release/app-dev-arm64-v8a-release.apk
-            app/build/outputs/apk/dev/release/app-dev-universal-release.apk
+          path: app/build/outputs/apk/dev/release/*.apk
 
       - name: Upload test reports
         if: failure()
