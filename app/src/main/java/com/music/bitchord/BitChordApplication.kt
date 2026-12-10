@@ -154,6 +154,12 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         // The durable scrobble queue: it has to be open before the first listen
         // can be accepted, and delivery starts from the flush below.
         ScrobbleRetry.install(this)
+        // Anchors Automix's model directory. TrackAnalyzer also calls this from
+        // PlaybackService's field initializer, but Android constructs a service
+        // before attaching its base context, so that call cannot safely read
+        // applicationContext on a cold start. Doing it here first makes the
+        // analyzer's call the early-return path.
+        com.music.bitchord.playback.smart.AutomixModels.install(this)
         // Restores the addon token, so the first search after a process restart
         // doesn't have to attest the device again.
         com.music.bitchord.data.sources.addon.AddonAuth.init(this)
