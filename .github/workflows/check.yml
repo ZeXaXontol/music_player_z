@@ -50,16 +50,20 @@ jobs:
       # production speed. Sign it with the same stable debug key as the dev
       # APK so it installs over the existing com.dev.bitchord app instead of
       # asking for an uninstall.
-      - name: Sign the dev release with the debug key
+      - name: Sign the dev release with the stable ZeXa key
         env:
-          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          ZEXA_KEYSTORE_BASE64: ${{ secrets.ZEXA_KEYSTORE_BASE64 }}
+          ZEXA_KEYSTORE_PASSWORD: ${{ secrets.ZEXA_KEYSTORE_PASSWORD }}
+          ZEXA_KEY_ALIAS: ${{ secrets.ZEXA_KEY_ALIAS }}
+          ZEXA_KEY_PASSWORD: ${{ secrets.ZEXA_KEY_PASSWORD }}
         run: |
-          [ -n "$DEBUG_KEYSTORE_BASE64" ] || exit 0
+          [ -n "$ZEXA_KEYSTORE_BASE64" ] || exit 1
+          printf '%s' "$ZEXA_KEYSTORE_BASE64" | base64 -d > zexa-signing.jks
           cat > keystore.properties <<EOF
-          storeFile=$HOME/.android/debug.keystore
-          storePassword=android
-          keyAlias=androiddebugkey
-          keyPassword=android
+          storeFile=zexa-signing.jks
+          storePassword=$ZEXA_KEYSTORE_PASSWORD
+          keyAlias=$ZEXA_KEY_ALIAS
+          keyPassword=$ZEXA_KEY_PASSWORD
           EOF
 
       - name: Build the dev release APK
