@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -42,6 +43,7 @@ import com.music.bitchord.ui.player.CanvasContentMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 /**
@@ -49,6 +51,7 @@ import kotlin.math.roundToLong
  * nudge the crop until nothing important sits off screen. The same sheet can
  * promote the result to the global fallback.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CanvasEditorSheet(
     song: Song,
@@ -146,8 +149,8 @@ fun CanvasEditorSheet(
                     SliderRow(
                         label = "Akhir loop",
                         value = trimEnd,
-                        valueRange = (trimStart + 500L).coerceAtMost(duration - 1L)
-                            .coerceAtLeast(0L).toFloat()..duration.toFloat(),
+                        valueRange = (trimStart + 500f).coerceAtMost((duration - 1L).toFloat())
+                            .coerceAtLeast(0f)..duration.toFloat(),
                         onChange = { trimEnd = it },
                     )
                 }
