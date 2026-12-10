@@ -1207,6 +1207,7 @@ class CrossfadeController(
             manualMixBeats = manualMixBeats,
             manualMixCue = manualMixCue,
             manualMixCurve = manualMixCurve,
+            automixEngine = AppSettings.automixEngine.value,
         )
         // One line per distinct verdict rather than one per 250ms tick, so the
         // log says what the planner decided for this pair without burying it.

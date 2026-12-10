@@ -165,6 +165,7 @@ import com.music.bitchord.data.settings.BitPerfectMode
 import com.music.bitchord.playback.AudioOutputStatus
 import com.music.bitchord.playback.audio.bitperfect.BitPerfectOutput
 import com.music.bitchord.data.settings.AutomixPerformanceMode
+import com.music.bitchord.playback.smart.AutomixEngine
 import com.music.bitchord.playback.smart.AutomixModels
 import com.music.bitchord.R
 import com.music.bitchord.data.sources.DeviceCodecs
@@ -923,6 +924,25 @@ fun SettingsScreen(
                         trailing = {},
                     )
                 }
+            }
+            // The cue finder is the other half of "Automix model": the models
+            // are the ears, this is how they are read. Placed directly under
+            // the model row because that is where the user looks for it.
+            val automixEngineTitle = stringResource(R.string.automix_engine)
+            row(automixEngineTitle, "automix", "engine", "model", "cue") {
+                val engine by AppSettings.automixEngine.collectAsStateWithLifecycle()
+                SettingsRow(
+                    icon = SfIcons.Tune,
+                    title = automixEngineTitle,
+                    subtitle = stringResource(R.string.automix_engine_subtitle),
+                    value = stringResource(
+                        when (engine) {
+                            AutomixEngine.LITE -> R.string.automix_engine_lite
+                            AutomixEngine.GITHUB -> R.string.automix_engine_github
+                        },
+                    ),
+                    onClick = { onOpenChoice(SettingsChoiceKind.AUTOMIX_ENGINE) },
+                )
             }
             val automixPerformanceTitle = stringResource(R.string.automix_performance)
             row(automixPerformanceTitle, "cpu", "battery") {
@@ -3087,6 +3107,7 @@ enum class SettingsChoiceKind(@param:StringRes val title: Int) {
     AUDIO_QUALITY_WIFI(R.string.on_wifi),
     AUDIO_QUALITY_CELLULAR(R.string.on_mobile_data),
     DOWNLOAD_QUALITY(R.string.download_quality),
+    AUTOMIX_ENGINE(R.string.automix_engine),
     AUTOMIX_PERFORMANCE(R.string.automix_performance),
     BIT_PERFECT(R.string.bit_perfect_output),
     FONT(R.string.font),
@@ -3166,6 +3187,34 @@ fun SettingsChoicePage(
                     footer = stringResource(R.string.download_quality_dialog_subtitle),
                 ) { quality ->
                     AppSettings.setDownloadQuality(quality)
+                    onChosen()
+                }
+            }
+
+            SettingsChoiceKind.AUTOMIX_ENGINE -> {
+                val selected by AppSettings.automixEngine.collectAsStateWithLifecycle()
+                ChoiceGroup(
+                    options = AutomixEngine.entries,
+                    selected = selected,
+                    label = {
+                        stringResource(
+                            when (it) {
+                                AutomixEngine.LITE -> R.string.automix_engine_lite
+                                AutomixEngine.GITHUB -> R.string.automix_engine_github
+                            },
+                        )
+                    },
+                    detail = {
+                        stringResource(
+                            when (it) {
+                                AutomixEngine.LITE -> R.string.automix_engine_lite_subtitle
+                                AutomixEngine.GITHUB -> R.string.automix_engine_github_subtitle
+                            },
+                        )
+                    },
+                    footer = stringResource(R.string.automix_engine_footer),
+                ) { engine ->
+                    AppSettings.setAutomixEngine(engine)
                     onChosen()
                 }
             }

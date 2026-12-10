@@ -500,6 +500,14 @@ private fun incomingStartPoint(analysis: TrackAnalysis): Double =
     listOfNotNull(analysis.audibleStartTime, analysis.pickupTime, analysis.firstBeat)
         .firstOrNull { it.isFinite() && it >= 0 } ?: 0.0
 
+/** The incoming cue under the chosen [AutomixEngine]; the engine never crosses tracks. */
+private fun incomingCueFor(engine: AutomixEngine, analysis: TrackAnalysis, nextLength: Double): Double =
+    if (engine == AutomixEngine.GITHUB) {
+        refineIncomingCueGitHub(analysis, nextLength)
+    } else {
+        incomingStartPoint(analysis)
+    }
+
 // ---------------------------------------------------------------------------
 // Apple-style Automix: fixed-length phrase mixes (8 or 16 bars)
 // ---------------------------------------------------------------------------
@@ -1457,6 +1465,8 @@ fun planTransition(
     manualMixCue: Double? = null,
     /** A fader shape the listener picked for the pair, or null for the planner's. */
     manualMixCurve: TransitionCurve? = null,
+    /** Which cue finder ranks the anchors; see [AutomixEngine]. */
+    automixEngine: AutomixEngine = AutomixEngine.LITE,
 ): TransitionPlan {
     val plan = planTransitionInner(
         analysis = analysis,
@@ -1475,6 +1485,7 @@ fun planTransition(
         manualMixBeats = manualMixBeats,
         manualMixCue = manualMixCue,
         manualMixCurve = manualMixCurve,
+        automixEngine = automixEngine,
     )
     if (!mixWindow) return plan
     return clampToMixWindow(
@@ -1482,7 +1493,8 @@ fun planTransition(
         length = max(duration.orZero(), trackDurationSeconds(currentTrack)),
         playbackTime = max(0.0, currentTime.orZero()),
         handEdited = manualMixAnchor != null || manualMixBeats != null ||
-            manualMixCue != null || manualMixCurve != null,
+            manualMixCue != null || manualMixCurve != null ||
+            automixEngine == AutomixEngine.GITHUB,
     )
 }
 
@@ -1538,6 +1550,7 @@ private fun planTransitionInner(
     manualMixBeats: Int? = null,
     manualMixCue: Double? = null,
     manualMixCurve: TransitionCurve? = null,
+    automixEngine: AutomixEngine = AutomixEngine.LITE,
 ): TransitionPlan {
     val length = max(duration.orZero(), trackDurationSeconds(currentTrack))
     val playbackTime = max(0.0, currentTime.orZero())
@@ -1566,9 +1579,24 @@ private fun planTransitionInner(
     // Ranked once and kept: the best is the anchor (what [resolveMixOutAnchor]
     // answers), and the rest are where an advanced plan looks for a vocal-free exit.
     val rankedMixOuts = rankMixOutCandidates(analysis, finalMixAnchor, length)
-    val mixOutAnchor = rankedMixOuts.firstOrNull()
+    val automaticMixOut = rankedMixOuts.firstOrNull()
         ?.let { MixOutAnchor(it.time, it.type, it.discardedMusicSeconds) }
         ?: MixOutAnchor(finalMixAnchor, "content_end", 0.0)
+    // The GitHub engine keeps the ranked exit but pulls it off a sustained
+    // outgoing vocal onto the next quiet downbeat, the way the reference
+    // renderer finds its vocal-safe endpoint. A hand-placed exit is never moved.
+    val mixOutAnchor = if (automixEngine != AutomixEngine.GITHUB || manualMixAnchor != null) {
+        automaticMixOut
+    } else {
+        val safe = vocalSafeMixOutAnchor(analysis, automaticMixOut.time, finalMixAnchor, length)
+        if (abs(safe - automaticMixOut.time) < 0.05) {
+            automaticMixOut
+        } else {
+            val skipped = audibleSecondsBetween(analysis, safe, finalMixAnchor)
+                ?: (finalMixAnchor - safe)
+            MixOutAnchor(safe, "vocal_safe", skipped)
+        }
+    }
     val hasInteriorMixOut = mixOutAnchor.time < finalMixAnchor - 1
 
     if (albumSequential && sameAlbum(currentTrack, nextTrack) && !hasInteriorMixOut) {
@@ -1627,7 +1655,7 @@ private fun planTransitionInner(
             transitionEnd = mixAnchor,
             fadeSeconds = mixAnchor - transitionStart,
             transitionStyle = TransitionStyle.EQUAL_POWER,
-            incomingCueTime = manualCue ?: incomingStartPoint(nextAnalysis),
+            incomingCueTime = manualCue ?: incomingCueFor(automixEngine, nextAnalysis, nextLength),
             vocalOverlap = if (curve == TransitionCurve.VOCAL_DUCK) 1.0 else 0.0,
             policyReasons = policy.reasons,
             reason = if (started) "smart-plain-crossfade" else "before-plain-crossfade-window",
@@ -1646,7 +1674,7 @@ private fun planTransitionInner(
         val bpm = analysis.bpm.orZero()
         val fade = if (manualBeats != null && bpm > 0) manualBeats * 60.0 / bpm else standardFade
         val transitionStart = max(0.0, exit - fade)
-        val incomingCueTime = manualCue ?: incomingStartPoint(nextAnalysis)
+        val incomingCueTime = manualCue ?: incomingCueFor(automixEngine, nextAnalysis, nextLength)
         val started = playbackTime >= transitionStart
         return TransitionPlan(
             shouldStart = started,
@@ -1706,7 +1734,7 @@ private fun planTransitionInner(
         }
     }
 
-    if (!handEdited) {
+    if (!handEdited && automixEngine == AutomixEngine.LITE) {
         phraseSwitch(analysis, nextAnalysis, length, nextLength, advanced)
             ?.takeIf { playbackTime < it.transitionEnd }
             ?.let { plan ->
@@ -1728,7 +1756,7 @@ private fun planTransitionInner(
     // outgoing arrangement to chase the incoming one.
     val primary = mixPlan(
         analysis, nextAnalysis, mixAnchor, if (manual != null) "manual" else mixOutAnchor.type, nextLength, traits,
-        manualBeats, manualCue, curve,
+        manualBeats, manualCue, curve, automixEngine,
     )
     // An exit where the outgoing track is still singing over the incoming one
     // is worth trading for another the analysis ranked, if one halves the
@@ -1742,7 +1770,12 @@ private fun planTransitionInner(
         rankedMixOuts.asSequence()
             .filter { abs(it.time - mixAnchor) > 1.0 && it.time <= length }
             .take(MAX_REROUTE_CANDIDATES)
-            .map { mixPlan(analysis, nextAnalysis, it.time, it.type, nextLength, traits) }
+            .map {
+                mixPlan(
+                    analysis, nextAnalysis, it.time, it.type, nextLength, traits,
+                    automixEngine = automixEngine,
+                )
+            }
             .filter { playbackTime < it.transitionStart }
             .minByOrNull { it.vocalOverlap }
             ?.takeIf { it.vocalOverlap <= primary.vocalOverlap * VOCAL_REROUTE_GAIN }
@@ -1761,9 +1794,14 @@ private fun planTransitionInner(
             else -> "before-${plan.reason}"
         },
     )
-    // A hand-picked entry may sit past the automatic skip cap on purpose; only
-    // the planner's own cues are pulled back.
-    return if (handEdited) finished else capIncomingSkip(finished, nextAnalysis, nextLength)
+    // A hand-picked entry may sit past the automatic skip cap on purpose, and
+    // the GitHub engine's whole point is entering where the arrangement does;
+    // only the Lite planner's own cues are pulled back.
+    return if (handEdited || automixEngine == AutomixEngine.GITHUB) {
+        finished
+    } else {
+        capIncomingSkip(finished, nextAnalysis, nextLength)
+    }
 }
 
 /**
@@ -1781,6 +1819,7 @@ private fun mixPlan(
     manualBeats: Int? = null,
     manualCue: Double? = null,
     curve: TransitionCurve? = null,
+    automixEngine: AutomixEngine = AutomixEngine.LITE,
 ): TransitionPlan {
     val currentBpm = analysis.bpm.orZero()
     val nextBpm = nextAnalysis.bpm.orZero()
@@ -1874,7 +1913,7 @@ private fun mixPlan(
         } else {
             incomingDropTime
         }
-    val rawIncomingCueTime = incomingStartPoint(nextAnalysis)
+    val rawIncomingCueTime = incomingCueFor(automixEngine, nextAnalysis, nextLength)
 
     var finalIncomingCueTime: Double
     val transitionStart: Double
@@ -1922,11 +1961,15 @@ private fun mixPlan(
 
     val alignedOverlap = mixEnd - transitionStart
     // A hand-picked entry point is the listener's call, anywhere from the
-    // intro to the last chorus; the outgoing handoff stays where the plan put
-    // it, so only the incoming side moves.
-    if (manualCue != null) finalIncomingCueTime = manualCue
+    // intro to the last chorus, and the GitHub engine's rhythm-entrance cue
+    // outranks the planner's derived intro cue for the same reason: it is
+    // where the arrangement actually lands. The outgoing handoff stays where
+    // the plan put it, so only the incoming side moves.
+    val pickedIncomingCue = manualCue
+        ?: rawIncomingCueTime.takeIf { automixEngine == AutomixEngine.GITHUB }
+    if (pickedIncomingCue != null) finalIncomingCueTime = pickedIncomingCue
     val planIncomingHandoffTime =
-        if (manualCue != null) {
+        if (pickedIncomingCue != null) {
             (finalIncomingCueTime + alignedOverlap * incomingPlaybackRate).coerceAtMost(nextLength)
         } else {
             incomingHandoffTime

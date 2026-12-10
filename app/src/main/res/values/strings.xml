@@ -934,6 +934,13 @@
     <string name="automix_enabled_subtitle">Times and blends every transition from the tracks themselves. Turn it off if the phone gets hot or playback stutters.</string>
     <string name="automix_disabled_subtitle">Times and blends transitions automatically, without a slider. Performance may vary on slower devices.</string>
     <string name="automix_models_downloading">Downloading Automix (%1$d MB)… %2$d%%. Songs crossfade normally until it finishes.</string>
+    <string name="automix_engine">Automix engine</string>
+    <string name="automix_engine_subtitle">Chooses how the cues are picked from the analysis</string>
+    <string name="automix_engine_lite">BitChord Lite</string>
+    <string name="automix_engine_lite_subtitle">Beat grid, downbeats and vocal-safe run-ups. Fast and predictable, and the default.</string>
+    <string name="automix_engine_github">Automix Engine</string>
+    <string name="automix_engine_github_subtitle">Ported from VertexSelection/automix-engine: moves cues onto the beat where the drums and bass actually arrive, and pulls the exit off a sustained vocal. Uses the same downloaded models.</string>
+    <string name="automix_engine_footer">Both engines use the same on-device models. The engine only changes where the transition starts and ends, not how the two tracks are blended.</string>
     <string name="automix_model">Automix model</string>
     <string name="automix_model_missing">Not downloaded. Automix fetches it when you turn it on, or download it now.</string>
     <string name="automix_model_download">Download (%1$d MB)</string>

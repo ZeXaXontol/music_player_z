@@ -23,6 +23,7 @@ package com.music.bitchord.playback.smart
 
 import kotlin.math.abs
 import kotlin.math.floor
+import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
 
@@ -464,6 +465,165 @@ fun resolveMixOutAnchor(
         type = best?.type ?: "content_end",
         discardedMusicSeconds = best?.discardedMusicSeconds ?: 0.0,
     )
+}
+
+/**
+ * Which cue finder the planner uses.
+ *
+ * [LITE] is BitChord's own ranking: type weights, downbeat alignment and
+ * vocal-safe run-ups. [GITHUB] ports the rhythm-entrance rescoring from
+ * VertexSelection/automix-engine, which moves both anchors onto the point
+ * where the drums and bass actually arrive instead of the structural cue
+ * model's pick. Both use the same downloaded models; the engine is a
+ * decision layer, not another weight file.
+ */
+enum class AutomixEngine { LITE, GITHUB }
+
+/** The GitHub engine only looks this far into the incoming track for a cue. */
+private const val GITHUB_EARLY_FRACTION = 0.35
+private const val GITHUB_LOOKAHEAD_BEATS = 8.0
+private const val GITHUB_RISE_WEIGHT = 0.65
+private const val GITHUB_RISE_CAP_DB = 12.0
+private const val GITHUB_WEAK_MARGIN_DB = 10.0
+private const val GITHUB_IMPROVEMENT_DB = 3.0
+
+private fun beatSecondsOf(analysis: TrackAnalysis): Double =
+    analysis.beatInterval.orZero().takeIf { it > 0 }
+        ?: if (analysis.bpm.orZero() > 0) 60 / analysis.bpm else 0.5
+
+private fun percentile(values: List<Double>, fraction: Double): Double {
+    val sorted = values.filter { it.isFinite() }.sorted()
+    if (sorted.isEmpty()) return 0.0
+    return sorted[floor((sorted.size - 1) * fraction).toInt().coerceIn(0, sorted.lastIndex)]
+}
+
+private fun averageSampleValue(curve: List<EnergySample>, from: Double, until: Double): Double? {
+    if (curve.isEmpty() || until <= from) return null
+    var sum = 0.0
+    var count = 0
+    for (point in curve) {
+        if (!point.time.isFinite() || point.time < from || point.time > until) continue
+        if (!point.energy.isFinite()) continue
+        sum += point.energy
+        count += 1
+    }
+    return if (count > 0) sum / count else null
+}
+
+/**
+ * Rhythm loudness over [from]..[until] in dB. The RMS windows are preferred
+ * because they resolve one bar; the 240-point energy curve is the fallback,
+ * measured against its own loud end, and the low band is the last resort.
+ * Every branch keeps the *rise* across a cue meaningful even though the
+ * absolute zeros differ.
+ */
+private fun levelDb(analysis: TrackAnalysis, from: Double, until: Double): Double {
+    val windows = analysis.levelWindows
+    if (windows.isNotEmpty() && until > from) {
+        var sum = 0.0
+        var count = 0
+        for (window in windows) {
+            if (window.frameRate <= 0 || window.values.isEmpty()) continue
+            val first = max(from, window.startTime)
+            val last = min(until, window.endTime)
+            if (last <= first) continue
+            val start = ((first - window.startTime) * window.frameRate).toInt()
+                .coerceIn(0, window.values.lastIndex)
+            val end = ((last - window.startTime) * window.frameRate).toInt()
+                .coerceIn(0, window.values.lastIndex)
+            for (index in start..end) {
+                val value = window.values[index]
+                if (value.isFinite()) {
+                    sum += value
+                    count += 1
+                }
+            }
+        }
+        if (count > 0) return (sum / count) * 60.0 - 60.0
+    }
+    val energy = averageSampleValue(analysis.energyCurve, from, until)
+    if (energy != null) {
+        val reference = percentile(analysis.energyCurve.map { it.energy }, 0.9)
+        if (reference > 0) return 10.0 * log10(max(energy, 1e-12) / reference)
+    }
+    val low = averageSampleValue(analysis.lowEnergyCurve, from, until)
+    if (low != null) {
+        val reference = percentile(analysis.lowEnergyCurve.map { it.energy }, 0.9)
+        if (reference > 0) return 10.0 * log10(max(low, 1e-12) / reference)
+    }
+    return -60.0
+}
+
+/**
+ * Pulls the outgoing handoff off a sustained vocal, forward onto the next
+ * downbeat where the phrase has ended. Only moves within the discarded-music
+ * budget, so a vocal that runs to the end of the song is left alone rather
+ * than cutting the arrangement off.
+ */
+fun vocalSafeMixOutAnchor(
+    analysis: TrackAnalysis,
+    anchor: Double,
+    contentEnd: Double = 0.0,
+    duration: Double = 0.0,
+): Double {
+    val end = resolveContentEnd(analysis, contentEnd, duration)
+    if (end <= 0 || !anchor.isFinite() || anchor <= 0) return anchor
+    val beat = beatSecondsOf(analysis)
+    val activity = vocalActivityBetween(analysis, max(0.0, anchor - 2 * beat), anchor) ?: return anchor
+    if (activity < VOCAL_ACTIVE_THRESHOLD) return anchor
+    val latest = min(end - 0.5, anchor + 16 * beat)
+    return analysis.downbeats.firstOrNull { time ->
+        time.isFinite() && time > anchor && time <= latest &&
+            run {
+                val before = vocalActivityBetween(analysis, max(0.0, time - 2 * beat), time)
+                val skipped = audibleSecondsBetween(analysis, time, end) ?: (end - time)
+                before != null && before < VOCAL_ACTIVE_THRESHOLD &&
+                    skipped <= MAX_DISCARDED_MUSIC_SECONDS
+            }
+    } ?: anchor
+}
+
+/**
+ * Port of `refine_incoming_cue` from VertexSelection/automix-engine.
+ *
+ * Every early cue candidate is moved onto the nearest pulse and scored on the
+ * rhythm that follows it: a loud entrance, with a capped bonus for the rise
+ * into it, so near-silence alone cannot win. The structural pick is kept
+ * unless a candidate is materially stronger or the structural pick itself is
+ * weak. `incomingCuePoint` remains the structural pick.
+ */
+fun refineIncomingCueGitHub(analysis: TrackAnalysis, nextLength: Double = 0.0): Double {
+    val base = incomingCuePoint(analysis, latestIncomingCue(nextLength))
+    val duration = analysis.duration.orZero().takeIf { it > 0 } ?: return base
+    val beat = beatSecondsOf(analysis)
+    val limit = min(GITHUB_EARLY_FRACTION * duration, latestIncomingCue(nextLength))
+    if (limit <= 0) return base
+    val grid = analysis.downbeats.filter { it.isFinite() && it >= 0 }.ifEmpty {
+        analysis.mixInCandidates.map { it.time }.filter { it.isFinite() && it >= 0 }.sorted()
+    }
+    if (grid.size < 3) return base
+    val reference = percentile(grid.map { levelDb(analysis, it, it + beat) }, 0.9)
+    fun scoreAt(time: Double): Pair<Double, Double> {
+        val before = levelDb(analysis, time - GITHUB_LOOKAHEAD_BEATS * beat, time)
+        val after = levelDb(analysis, time, time + GITHUB_LOOKAHEAD_BEATS * beat)
+        val rise = max(0.0, after - before)
+        return (after + GITHUB_RISE_WEIGHT * min(rise, GITHUB_RISE_CAP_DB)) to after
+    }
+    val source = analysis.mixInCandidates.map { it.time }
+        .filter { it.isFinite() && it >= 0 && it <= limit }
+        .ifEmpty { grid.filter { it <= limit } }
+    if (source.isEmpty()) return base
+    val scored = source.map { raw ->
+        val time = nearestValue(grid, raw, beat / 2) ?: raw
+        val (score, after) = scoreAt(time)
+        Triple(time, score, after)
+    }
+    val strong = scored.filter { it.third >= reference - GITHUB_WEAK_MARGIN_DB }
+    val chosen = (strong.ifEmpty { scored }).maxByOrNull { it.second } ?: return base
+    val (originalScore, originalAfter) = scoreAt(base)
+    val applied = chosen.second >= originalScore + GITHUB_IMPROVEMENT_DB ||
+        originalAfter < reference - GITHUB_WEAK_MARGIN_DB
+    return if (applied) chosen.first else base
 }
 
 /**
