@@ -295,7 +295,7 @@ object AppSettings {
      *
      * See [com.music.bitchord.playback.smart.TransitionPlanner].
      */
-    val smartFadeEnabled = MutableStateFlow(false)
+    val smartFadeEnabled = MutableStateFlow(true)
     private val _autoMixArtwork = MutableStateFlow(AutoMixArtworkPreferences())
     val autoMixArtwork = _autoMixArtwork.asStateFlow()
     val sleepTimerFadeOut = MutableStateFlow(true)
@@ -304,7 +304,7 @@ object AppSettings {
     val automixPerformanceMode = MutableStateFlow(AutomixPerformanceMode.BALANCED)
 
     /** Which cue finder ranks Automix anchors; see [AutomixEngine]. */
-    val automixEngine = MutableStateFlow(AutomixEngine.LITE)
+    val automixEngine = MutableStateFlow(AutomixEngine.GITHUB)
     val skipSilence = MutableStateFlow(false)
 
     /** Requested PCM representation at the Android AudioTrack boundary. */
@@ -1252,8 +1252,8 @@ object AppSettings {
         syncDownloadedPlaylists.value = prefs.getBoolean(KEY_SYNC_DOWNLOADED_PLAYLISTS, false)
         downloadLikedSongs.value = prefs.getBoolean(KEY_DOWNLOAD_LIKED_SONGS, false)
         crossfadeSeconds.value = prefs.getInt(KEY_CROSSFADE, 0)
-        // Automix is gone; pin its switch off even if an old install stored it on.
-        smartFadeEnabled.value = false
+        // Automix is the normal transition and uses the GitHub cue finder.
+        smartFadeEnabled.value = true
         _autoMixArtwork.value = AutoMixArtworkPreferences(
             artTransition = prefs.getBoolean(KEY_AUTOMIX_ART_TRANSITION, false),
             miniPlayerTransition = prefs.getBoolean(KEY_AUTOMIX_MINI_ART_TRANSITION, false),
@@ -1264,9 +1264,7 @@ object AppSettings {
                 prefs.getString(KEY_AUTOMIX_PERFORMANCE_MODE, null) ?: AutomixPerformanceMode.BALANCED.name,
             )
         }.getOrDefault(AutomixPerformanceMode.BALANCED)
-        automixEngine.value = runCatching {
-            AutomixEngine.valueOf(prefs.getString(KEY_AUTOMIX_ENGINE, null) ?: AutomixEngine.LITE.name)
-        }.getOrDefault(AutomixEngine.LITE)
+        automixEngine.value = AutomixEngine.GITHUB
         skipSilence.value = prefs.getBoolean(KEY_SKIP_SILENCE, false)
         outputPcmMode.value = runCatching {
             OutputPcmMode.valueOf(

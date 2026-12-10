@@ -1092,9 +1092,13 @@ class CrossfadeController(
             return
         }
 
-        // Automix has been removed: transitions are always the ordinary
-        // configured crossfade. The smart planner is left unreachable on
-        // purpose so no pair is ever analysed or blended behind the user's back.
+        // Automix is the normal transition: let the planner choose the window
+        // from the analysis. It falls back to a plain fade when it has no
+        // better answer, and the manual crossfade slider still sizes that.
+        if (AppSettings.smartFadeEnabled.value) {
+            considerSmartTransition(duration)
+            return
+        }
         if (configuredFadeMs() <= 0L) return
         // Repeat-all over a one-item queue resolves "next" to the current item:
         // blending it would be the same recording played against itself.
