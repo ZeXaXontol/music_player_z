@@ -1299,13 +1299,18 @@ private class GifMovieView(context: Context, private val canvas: CanvasArtwork) 
         val time = if (duration > 0) (elapsed % duration).toInt() else 0
         if (!playing) pausedAtMs = time.toLong()
         gif.setTime(time)
-        val fit = if (contentMode == CanvasContentMode.CROP) {
+        val base = if (contentMode == CanvasContentMode.CROP) {
             maxOf(width.toFloat() / gifWidth, height.toFloat() / gifHeight)
         } else {
             minOf(width.toFloat() / gifWidth, height.toFloat() / gifHeight)
-        } * zoom
+        }
+        val fit = base * zoom
+        val maxX = (((gifWidth * fit - width) / 2f) / width).coerceAtLeast(0f)
+        val maxY = (((gifHeight * fit - height) / 2f) / height).coerceAtLeast(0f)
+        val panX = offsetX.coerceIn(-maxX, maxX)
+        val panY = offsetY.coerceIn(-maxY, maxY)
         canvas.save()
-        canvas.translate(width / 2f + offsetX * width, height / 2f + offsetY * height)
+        canvas.translate(width / 2f + panX * width, height / 2f + panY * height)
         canvas.scale(fit, fit)
         canvas.translate(-gifWidth / 2f, -gifHeight / 2f)
         gif.draw(canvas, 0f, 0f)
