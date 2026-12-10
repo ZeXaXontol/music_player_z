@@ -16,7 +16,7 @@ class GitHubCueEngineTest {
         candidates: List<MixCandidate>,
         vocal: ((Double) -> Double)? = null,
     ): TrackAnalysis {
-        const val bpm = 120.0
+        val bpm = 120.0
         val beat = 60.0 / bpm
         val downbeats = generateSequence(0.0) { it + 4 * beat }.takeWhile { it < duration - 1 }.toList()
         val curve = (0 until (duration * 2).toInt()).map {
