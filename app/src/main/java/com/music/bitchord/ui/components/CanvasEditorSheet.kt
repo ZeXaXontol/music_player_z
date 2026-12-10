@@ -132,8 +132,8 @@ fun CanvasEditorSheet(
                             .pointerInput(Unit) {
                                 detectDragGestures { change, drag ->
                                     change.consume()
-                                    offsetX = (offsetX + drag.x / size.width).coerceIn(-0.5f, 0.5f)
-                                    offsetY = (offsetY + drag.y / size.height).coerceIn(-0.5f, 0.5f)
+                                    offsetX = (offsetX + drag.x / size.width).coerceIn(-2f, 2f)
+                                    offsetY = (offsetY + drag.y / size.height).coerceIn(-2f, 2f)
                                 }
                             },
                     ) {
@@ -183,13 +183,13 @@ fun CanvasEditorSheet(
                 SliderRow(
                     label = "Geser horizontal",
                     value = offsetX,
-                    valueRange = -0.5f..0.5f,
+                    valueRange = -2f..2f,
                     onChange = { offsetX = it },
                 )
                 SliderRow(
                     label = "Geser vertikal",
                     value = offsetY,
-                    valueRange = -0.5f..0.5f,
+                    valueRange = -2f..2f,
                     onChange = { offsetY = it },
                 )
             } else {

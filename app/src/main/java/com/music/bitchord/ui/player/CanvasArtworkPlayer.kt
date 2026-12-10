@@ -828,8 +828,36 @@ private fun TextureView.applyContentTransform(
     val pivotY = if (alignPortraitTop && contentMode == CanvasContentMode.FIT_PORTRAIT && clipAspect < 1f) {
         0f
     } else bounds.height / 2f
+    val fit = contentMode == CanvasContentMode.FIT_PORTRAIT && clipAspect < 1f
+    // The crop rectangle is the whole screen (1080x2040 on the phone), so a
+    // pan may only spend the overflow that fitting inside it already produced.
+    // Without this, zoom 1 could be dragged off its own edge and show a gap.
+    val fittedWidth: Float
+    val fittedHeight: Float
+    if (fit) {
+        if (clipAspect > viewAspect) {
+            fittedWidth = bounds.width.toFloat()
+            fittedHeight = bounds.width / clipAspect
+        } else {
+            fittedWidth = bounds.height * clipAspect
+            fittedHeight = bounds.height.toFloat()
+        }
+    } else if (clipAspect > viewAspect) {
+        fittedWidth = bounds.width * clipAspect / viewAspect
+        fittedHeight = bounds.height.toFloat()
+    } else {
+        fittedWidth = bounds.width.toFloat()
+        fittedHeight = bounds.height * viewAspect / clipAspect
+    }
+    val panX = offsetX.coerceIn(
+        -(((fittedWidth * zoom - bounds.width) / 2f) / bounds.width).coerceAtLeast(0f),
+        (((fittedWidth * zoom - bounds.width) / 2f) / bounds.width).coerceAtLeast(0f),
+    )
+    val panY = offsetY.coerceIn(
+        -(((fittedHeight * zoom - bounds.height) / 2f) / bounds.height).coerceAtLeast(0f),
+        (((fittedHeight * zoom - bounds.height) / 2f) / bounds.height).coerceAtLeast(0f),
+    )
     val matrix = Matrix().apply {
-        val fit = contentMode == CanvasContentMode.FIT_PORTRAIT && clipAspect < 1f
         if (fit && clipAspect > viewAspect) {
             setScale(1f, viewAspect / clipAspect, pivotX, pivotY)
         } else if (fit) {
@@ -840,8 +868,8 @@ private fun TextureView.applyContentTransform(
             setScale(1f, viewAspect / clipAspect, pivotX, pivotY)
         }
         if (zoom != 1f) postScale(zoom, zoom, pivotX, pivotY)
-        if (offsetX != 0f || offsetY != 0f) {
-            postTranslate(offsetX * bounds.width, offsetY * bounds.height)
+        if (panX != 0f || panY != 0f) {
+            postTranslate(panX * bounds.width, panY * bounds.height)
         }
     }
     setTransform(matrix)

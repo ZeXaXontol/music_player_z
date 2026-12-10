@@ -162,8 +162,8 @@ object CustomCanvasStore {
             trimStartMs = start,
             trimEndMs = end,
             zoom = zoom.coerceIn(1f, 3f),
-            offsetX = offsetX.coerceIn(-0.5f, 0.5f),
-            offsetY = offsetY.coerceIn(-0.5f, 0.5f),
+            offsetX = offsetX.coerceIn(-2f, 2f),
+            offsetY = offsetY.coerceIn(-2f, 2f),
         )
         map[key] = updated
         write(context, map)

@@ -44,7 +44,7 @@ data class CanvasArtwork(
     val clipEndMs: Long = 0L,
     /** Crop magnification above the cover fit. CUSTOM clips only. */
     val zoom: Float = 1f,
-    /** Crop pan in fractions of the view width/height, -0.5..0.5. CUSTOM clips only. */
+    /** Crop pan in fractions of the view width/height, -2..2. CUSTOM clips only. */
     val offsetX: Float = 0f,
     val offsetY: Float = 0f,
 ) {
