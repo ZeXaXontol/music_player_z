@@ -380,7 +380,9 @@ import com.music.bitchord.ui.replay.rememberReplayState
 import com.music.bitchord.ui.theme.BitChordTheme
 import com.music.bitchord.ui.theme.rememberArtworkPalette
 import com.music.bitchord.data.canvas.AppleArtistArtRepository
+import com.music.bitchord.data.canvas.CustomCanvasStore
 import com.music.bitchord.data.canvas.keyColors
+import com.music.bitchord.ui.components.CanvasEditorSheet
 import com.music.bitchord.ui.theme.SystemBarIcons
 import com.music.bitchord.ui.utils.guardSheetFromContentTouches
 import com.music.bitchord.ui.utils.rememberIosOverscrollFactory
@@ -717,6 +719,11 @@ private fun BitChordApp(
     var discordDialog by remember { mutableStateOf<DiscordDialog?>(null) }
     var songActions by remember { mutableStateOf<Song?>(null) }
     var showLyricsOffset by remember { mutableStateOf(false) }
+    /** The track whose custom Canvas is being edited, or null when the sheet is closed. */
+    var canvasTarget by remember { mutableStateOf<Song?>(null) }
+    var canvasEditorOpen by remember { mutableStateOf(false) }
+    /** Which slot the document picker will fill when it returns. */
+    var pendingCanvasKey by remember { mutableStateOf<String?>(null) }
     /**
      * Whether the track menu that is up was opened from the player.
      *
@@ -1404,6 +1411,16 @@ private fun BitChordApp(
     }
 
     val scope = rememberCoroutineScope()
+    val canvasPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val key = pendingCanvasKey
+        if (uri != null && key != null) {
+            scope.launch {
+                CustomCanvasStore.import(context, key, uri).onFailure {
+                    Toast.makeText(context, it.message ?: "Canvas gagal diimpor", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
 
     // Copies tracks to the WebDAV server, leaving the local files alone.
     // A clash suspends the batch on WebDavUploads.conflict until the dialog
@@ -4878,6 +4895,15 @@ private fun BitChordApp(
                 } else {
                     null
                 },
+                onCustomCanvas = if (fromPlayer && !fromQueue) {
+                    {
+                        songActions = null
+                        canvasTarget = song
+                        canvasEditorOpen = true
+                    }
+                } else {
+                    null
+                },
             )
         }
         // ---- Now Playing ----
@@ -5166,6 +5192,22 @@ private fun BitChordApp(
                     menuFromQueue = false
                     menuFromHistory = false
                 }
+            }
+        }
+
+        if (canvasEditorOpen) {
+            canvasTarget?.let { target ->
+                CanvasEditorSheet(
+                    song = target,
+                    onDismiss = {
+                        canvasEditorOpen = false
+                        canvasTarget = null
+                    },
+                    onPickFile = { key ->
+                        pendingCanvasKey = key
+                        canvasPicker.launch(arrayOf("video/*", "image/gif"))
+                    },
+                )
             }
         }
 

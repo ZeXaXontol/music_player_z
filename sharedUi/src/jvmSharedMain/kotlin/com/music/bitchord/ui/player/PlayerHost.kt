@@ -54,6 +54,16 @@ interface PlayerHost {
     val supportsAutoMixCanvas: Boolean get() = false
 
 
+    /**
+     * The listener's own clip for [song], or the global fallback; null when
+     * neither exists. Local clips never touch the network, so they ignore the
+     * cellular and provider switches.
+     */
+    fun customCanvas(song: Song): CanvasArtwork? = null
+
+    /** Bumped whenever a custom clip or the global fallback is added, changed or removed. */
+    val customCanvasRevision: StateFlow<Int> get() = NoCustomCanvasRevision
+
     /** A Canvas already settled for [song], without a lookup. */
     fun cachedCanvas(song: Song): CanvasArtwork?
 
@@ -186,6 +196,8 @@ interface PlayerHost {
     @Composable
     fun LyricsShareSheet(hazeState: HazeState, request: LyricsShareRequest, onDismiss: () -> Unit) = Unit
 }
+
+private val NoCustomCanvasRevision = MutableStateFlow(0)
 
 private val NoCast = MutableStateFlow(CastUi())
 

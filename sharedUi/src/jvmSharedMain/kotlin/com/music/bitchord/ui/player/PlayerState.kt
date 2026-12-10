@@ -47,10 +47,13 @@ internal fun rememberCanvasArtwork(song: Song): CanvasArtwork? {
     val disableSpotifyCanvas by PlayerSettings.disableSpotifyCanvas.collectAsStateWithLifecycle()
     val prioritizeSpotifyCanvas by PlayerSettings.prioritizeSpotifyCanvas.collectAsStateWithLifecycle()
     val meteredConnection by PlayerSettings.meteredConnection.collectAsStateWithLifecycle()
-    // The switch turns the feature off outright; this is the narrower "not
-    // over cellular" case — see [PlayerSettings.canvasOverCellular] for why a
-    // clip's own loop makes that worth guarding separately from a still image.
-    val canvasAllowedNow = canvasEnabled && (meteredConnection != true || canvasOverCellular)
+    val customRevision by PlayerPlatform.host.customCanvasRevision.collectAsStateWithLifecycle()
+    // A clip the listener uploaded is an explicit choice for this song (or the
+    // global fallback), not a network lookup: it shows even with provider
+    // Canvas off or over cellular. Everything else keeps the existing gates.
+    val localCanvas = PlayerPlatform.host.customCanvas(song)
+    val canvasAllowedNow = localCanvas != null ||
+        canvasEnabled && (meteredConnection != true || canvasOverCellular)
     // Keyed on the song's identity rather than its videoId: a version switch
     // swaps the videoId for another cut of the *same* song, and a canvas is
     // searched for by title and artist — resetting here threw the clip out
@@ -58,8 +61,22 @@ internal fun rememberCanvasArtwork(song: Song): CanvasArtwork? {
     // which is the flicker. A different song keys differently and starts
     // clean; the same-titled-impostor case is guarded where the clip is
     // adopted, by [CanvasArtwork.matches].
-    var canvas by remember(song.title, song.artist) { mutableStateOf<CanvasArtwork?>(null) }
-    LaunchedEffect(song.videoId, song.albumName, canvasAllowedNow, prioritizeSpotifyCanvas, disableSpotifyCanvas) {
+    var canvas by remember(song.title, song.artist, customRevision) {
+        mutableStateOf<CanvasArtwork?>(localCanvas)
+    }
+    LaunchedEffect(
+        song.videoId,
+        song.albumName,
+        canvasAllowedNow,
+        prioritizeSpotifyCanvas,
+        disableSpotifyCanvas,
+        customRevision,
+    ) {
+        val local = PlayerPlatform.host.customCanvas(song)
+        if (local != null) {
+            canvas = local
+            return@LaunchedEffect
+        }
         if (!canvasAllowedNow) {
             canvas = null
             return@LaunchedEffect
@@ -90,7 +107,8 @@ internal fun rememberCanvasArtwork(song: Song): CanvasArtwork? {
         canvas = PlayerPlatform.host.canvasFor(song) ?: canvas
     }
 
-    return canvas?.takeIf { canvasAllowedNow && (!disableSpotifyCanvas || it.source != CanvasSource.SPOTIFY) }
+    return PlayerPlatform.host.customCanvas(song)
+        ?: canvas?.takeIf { canvasAllowedNow && (!disableSpotifyCanvas || it.source != CanvasSource.SPOTIFY) }
 }
 
 /**

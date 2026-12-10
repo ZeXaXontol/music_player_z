@@ -6,7 +6,9 @@ import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Matrix
+import android.graphics.Movie
 import android.graphics.Paint
+import android.net.Uri
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RenderEffect
@@ -15,10 +17,12 @@ import android.graphics.SurfaceTexture
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.PixelCopy
 import android.view.Surface
 import android.view.TextureView
+import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.compose.animation.core.animateFloatAsState
@@ -56,6 +60,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import com.music.bitchord.ui.graphics.FADE_CURVE_STOPS
@@ -273,7 +278,10 @@ internal fun AndroidCanvasArtworkPlayer(
             reportResumed()
         }
         if (rendered) return true
-        val transformed = view.applyContentTransform(clipAspect, currentContentMode, currentAlignPortraitTop)
+        val transformed = view.applyContentTransform(
+            clipAspect, currentContentMode, currentAlignPortraitTop,
+            canvas.zoom, canvas.offsetX, canvas.offsetY,
+        )
         val portrait = currentContentMode == CanvasContentMode.FIT_PORTRAIT && clipAspect > 0f && clipAspect < 1f
         val expected = currentPortraitRevealBounds
         val layoutReady = !portrait ||
@@ -306,7 +314,10 @@ internal fun AndroidCanvasArtworkPlayer(
                 if (aspect != clipAspect) rendered = false
                 clipAspect = aspect
                 reportAspect(aspect)
-                textureView?.applyContentTransform(clipAspect, currentContentMode, currentAlignPortraitTop)
+                textureView?.applyContentTransform(
+                    clipAspect, currentContentMode, currentAlignPortraitTop,
+                    canvas.zoom, canvas.offsetX, canvas.offsetY,
+                )
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -343,13 +354,24 @@ internal fun AndroidCanvasArtworkPlayer(
         }
     }
 
-    LaunchedEffect(url) {
+    LaunchedEffect(url, canvas.clipStartMs, canvas.clipEndMs) {
         if (nowPlaying) lastMediaTimestamp = textureView?.surfaceTexture?.timestamp ?: 0L
         rendered = false
         clipAspect = 0f
         reportAspect(0f)
         val item = MediaItem.Builder().setUri(url)
-        mimeTypeOf(url)?.let { item.setMimeType(it) }
+        (canvas.mimeType ?: mimeTypeOf(url))?.let { item.setMimeType(it) }
+        if (canvas.clipStartMs > 0L || canvas.clipEndMs > 0L) {
+            item.setClippingConfiguration(
+                MediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs(canvas.clipStartMs)
+                    .setEndPositionMs(
+                        canvas.clipEndMs.takeIf { it > canvas.clipStartMs }
+                            ?: C.TIME_END_OF_SOURCE,
+                    )
+                    .build(),
+            )
+        }
         // From where a still of this clip was taken, if there is one, so the
         // first frame painted is that still and takes over from it unseen.
         val startAt = currentStartPositionMs
@@ -617,8 +639,15 @@ internal fun AndroidCanvasArtworkPlayer(
             // closing into the mini player, and each pass built a fresh matrix,
             // gradient and three RenderEffects for a picture that hadn't
             // moved — and re-setting the effect makes the node rebuild it.
-            if (applied.transformDiffers(clipAspect, contentMode, alignPortraitTop, view.width, view.height)) {
-                view.applyContentTransform(clipAspect, contentMode, alignPortraitTop)
+            if (applied.transformDiffers(
+                    clipAspect, contentMode, alignPortraitTop,
+                    canvas.zoom, canvas.offsetX, canvas.offsetY, view.width, view.height,
+                )
+            ) {
+                view.applyContentTransform(
+                    clipAspect, contentMode, alignPortraitTop,
+                    canvas.zoom, canvas.offsetX, canvas.offsetY,
+                )
             }
             val masked = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val fadeChanged = applied.fadeDiffers(bottomFade, bounds, bottomFadeEndPx)
@@ -785,6 +814,9 @@ private fun TextureView.applyContentTransform(
     clipAspect: Float,
     contentMode: CanvasContentMode,
     alignPortraitTop: Boolean,
+    zoom: Float,
+    offsetX: Float,
+    offsetY: Float,
 ): Boolean {
     val bounds = IntSize(width, height)
     if (bounds.width <= 0 || bounds.height <= 0 || !clipAspect.isFinite() || clipAspect <= 0f) {
@@ -806,6 +838,10 @@ private fun TextureView.applyContentTransform(
             setScale(clipAspect / viewAspect, 1f, pivotX, pivotY)
         } else {
             setScale(1f, viewAspect / clipAspect, pivotX, pivotY)
+        }
+        if (zoom != 1f) postScale(zoom, zoom, pivotX, pivotY)
+        if (offsetX != 0f || offsetY != 0f) {
+            postTranslate(offsetX * bounds.width, offsetY * bounds.height)
         }
     }
     setTransform(matrix)
@@ -866,6 +902,9 @@ private class AppliedLook {
     private var aspect = Float.NaN
     private var mode: CanvasContentMode? = null
     private var alignTop = false
+    private var zoom = Float.NaN
+    private var offsetX = Float.NaN
+    private var offsetY = Float.NaN
     private var width = -1
     private var height = -1
 
@@ -877,15 +916,22 @@ private class AppliedLook {
         clipAspect: Float,
         contentMode: CanvasContentMode,
         alignPortraitTop: Boolean,
+        zoom: Float,
+        offsetX: Float,
+        offsetY: Float,
         viewWidth: Int,
         viewHeight: Int,
     ): Boolean {
         if (clipAspect == aspect && contentMode == mode && alignPortraitTop == alignTop &&
+            zoom == this.zoom && offsetX == this.offsetX && offsetY == this.offsetY &&
             viewWidth == width && viewHeight == height
         ) return false
         aspect = clipAspect
         mode = contentMode
         alignTop = alignPortraitTop
+        this.zoom = zoom
+        this.offsetX = offsetX
+        this.offsetY = offsetY
         width = viewWidth
         height = viewHeight
         return true
@@ -1101,7 +1147,11 @@ internal fun mimeTypeOf(url: String): String? {
 internal fun newCanvasDecoder(context: Context): ExoPlayer {
     val player = ExoPlayer.Builder(context)
         .setMediaSourceFactory(
-            DefaultMediaSourceFactory(CanvasCache.dataSourceFactory(OkHttpDataSource.Factory(Http.client))),
+            DefaultMediaSourceFactory(
+                CanvasCache.dataSourceFactory(
+                    DefaultDataSource.Factory(context, OkHttpDataSource.Factory(Http.client)),
+                ),
+            ),
         )
         .build()
     try {
@@ -1140,8 +1190,99 @@ private fun rememberNowPlayingDecoder(context: Context, teardown: Teardown): Now
 /** The phone's decoder behind [CanvasArtworkPlayer] — see [PlayerHost.CanvasVideo]. */
 @Composable
 internal fun AndroidCanvasVideo(spec: CanvasVideoSpec, modifier: Modifier) {
+    if (spec.canvas.mimeType == "image/gif" || spec.canvas.url.substringBefore('?').endsWith(".gif", ignoreCase = true)) {
+        key(spec.canvas.url) { AndroidGifCanvas(spec, modifier) }
+        return
+    }
     key(spec.canvas.url.takeIf { spec.nowPlaying }) {
         AndroidCanvasVideoContents(spec, modifier)
+    }
+}
+
+/**
+ * GIFs bypass ExoPlayer: [Movie] decodes them without a decoder session, loops
+ * them on the view's own clock, and lets the same cover-fit/zoom/pan matrix
+ * apply. Trimming is ignored; a GIF is already its own short loop.
+ */
+@Composable
+private fun AndroidGifCanvas(spec: CanvasVideoSpec, modifier: Modifier) {
+    val canvas = spec.canvas
+    val context = LocalContext.current
+    val presentationAlpha by rememberUpdatedState(spec.presentationAlpha)
+    AndroidView(
+        factory = {
+            GifMovieView(context, canvas).also { view ->
+                view.onReady = { aspect ->
+                    spec.onAspectRatioChanged(aspect)
+                    spec.onRenderedChanged(true)
+                }
+            }
+        },
+        update = { view ->
+            view.zoom = canvas.zoom
+            view.offsetX = canvas.offsetX
+            view.offsetY = canvas.offsetY
+            view.contentMode = spec.contentMode
+            view.playing = spec.isPlaying && !spec.pausedForTransition
+            view.alpha = presentationAlpha()
+            view.invalidate()
+        },
+        modifier = modifier,
+    )
+}
+
+private class GifMovieView(context: Context, private val canvas: CanvasArtwork) : View(context) {
+    private val movie: Movie? = runCatching {
+        Movie.decodeFile(Uri.parse(canvas.url).path)
+    }.getOrNull()
+    var onReady: ((Float) -> Unit)? = null
+    var zoom = 1f
+        set(value) { field = value; invalidate() }
+    var offsetX = 0f
+        set(value) { field = value; invalidate() }
+    var offsetY = 0f
+        set(value) { field = value; invalidate() }
+    var contentMode = CanvasContentMode.CROP
+        set(value) { field = value; invalidate() }
+    var playing = true
+        set(value) {
+            if (field == value) return
+            field = value
+            if (value) startMs = SystemClock.uptimeMillis() - pausedAtMs
+            invalidate()
+        }
+    private var startMs = SystemClock.uptimeMillis()
+    private var pausedAtMs = 0L
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        val width = movie?.width() ?: 0
+        val height = movie?.height() ?: 0
+        if (width > 0 && height > 0) onReady?.invoke(width.toFloat() / height)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val gif = movie ?: return
+        val gifWidth = gif.width()
+        val gifHeight = gif.height()
+        if (gifWidth <= 0 || gifHeight <= 0 || width <= 0 || height <= 0) return
+        val duration = gif.duration()
+        val elapsed = if (playing) (SystemClock.uptimeMillis() - startMs).coerceAtLeast(0L) else pausedAtMs
+        val time = if (duration > 0) (elapsed % duration).toInt() else 0
+        if (!playing) pausedAtMs = time.toLong()
+        gif.setTime(time)
+        val fit = if (contentMode == CanvasContentMode.CROP) {
+            maxOf(width.toFloat() / gifWidth, height.toFloat() / gifHeight)
+        } else {
+            minOf(width.toFloat() / gifWidth, height.toFloat() / gifHeight)
+        } * zoom
+        canvas.save()
+        canvas.translate(width / 2f + offsetX * width, height / 2f + offsetY * height)
+        canvas.scale(fit, fit)
+        canvas.translate(-gifWidth / 2f, -gifHeight / 2f)
+        gif.draw(canvas, 0f, 0f)
+        canvas.restore()
+        if (playing) invalidate()
     }
 }
 

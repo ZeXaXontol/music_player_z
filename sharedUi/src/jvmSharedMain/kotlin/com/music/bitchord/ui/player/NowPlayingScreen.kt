@@ -1097,7 +1097,8 @@ fun NowPlayingScreen(
     val staticCanvasMix = pair?.started == true && !pair.liveOutgoing
     // A non-Spotify outgoing clip stops on its frame as the reveal begins.
     val freezeOutgoingCanvas = pair?.liveOutgoing == true && pair.freezeOutgoing
-    val incomingFullWindow = !sideways && fullCanvasWindow && pair?.incomingClip?.source == CanvasSource.SPOTIFY
+    val incomingFullWindow = !sideways && fullCanvasWindow &&
+        (pair?.incomingClip?.source == CanvasSource.SPOTIFY || pair?.incomingClip?.source == CanvasSource.CUSTOM)
     LaunchedEffect(sideways) { if (!sideways) fullscreenRequested = false }
     // A tablet is the other way round: landscape is where it is usually held,
     // so the video stays in the player there as it does upright, and full
@@ -1580,8 +1581,9 @@ fun NowPlayingScreen(
     // ignored [fullBleedArt] entirely, so turning the setting off still left a
     // clip running the full screen. CanvasArtworkPlayer masks itself on every
     // API level now, and both layers answer to this.
-    val spotifyCanvasOnPhone = canvas?.source == CanvasSource.SPOTIFY &&
-        playerFillsWindow(windowWidth)
+    val spotifyCanvasOnPhone = (
+        canvas?.source == CanvasSource.SPOTIFY || canvas?.source == CanvasSource.CUSTOM
+        ) && playerFillsWindow(windowWidth)
     // Spotify Canvas is the player background on a phone, independent of the
     // still-art full-bleed preference. Other providers and static artwork keep
     // answering to that preference exactly as before.
@@ -1643,7 +1645,7 @@ fun NowPlayingScreen(
     // clip goes, rather than a frame later with no artwork anywhere.
     val heroClip = canvas?.takeIf { heroMode && !collapsePastHalf }
     val spotifyCanvasFullscreen = spotifyCanvasOnPhone &&
-        heroClip?.source == CanvasSource.SPOTIFY
+        (heroClip?.source == CanvasSource.SPOTIFY || heroClip?.source == CanvasSource.CUSTOM)
     val spotifyCanvasPresentation = spotifyCanvasFullscreen && canvasRendered
     // The clip's player, which outlives [heroClip] by the second half of a
     // collapse: mounted from the moment the player is asked back, and let go
@@ -1663,7 +1665,7 @@ fun NowPlayingScreen(
         heroMode && (!(lyricsOpen || queueOpen) || !collapseDone)
     }
     val clipFullscreen = spotifyCanvasOnPhone &&
-        heroClipMounted?.source == CanvasSource.SPOTIFY
+        (heroClipMounted?.source == CanvasSource.SPOTIFY || heroClipMounted?.source == CanvasSource.CUSTOM)
     val clipPortrait = !clipFullscreen &&
         heroClipMounted != null && canvasAspect > 0f && canvasAspect < 1f
 
@@ -2853,7 +2855,8 @@ fun NowPlayingScreen(
                     CanvasPresentationHost(heroClipMounted, standbyClip) { clip, standby ->
                         val stillStart = remember(clip.url) { if (standby) null else stillAtMount() }
                         var slotAspect by remember { mutableFloatStateOf(0f) }
-                        val fullscreen = fullCanvasWindow && clip.source == CanvasSource.SPOTIFY
+                        val fullscreen = fullCanvasWindow &&
+                            (clip.source == CanvasSource.SPOTIFY || clip.source == CanvasSource.CUSTOM)
                         val portrait = !fullscreen && slotAspect > 0f && slotAspect < 1f
                         val bottom = if (portrait) canvasBottom(slotAspect) else 0.dp
 
@@ -2914,6 +2917,7 @@ fun NowPlayingScreen(
                                 }
                                 else if (pair != null && !pair.sharesClip && (portrait || fullscreen) &&
                                     pair.incomingClip?.source != CanvasSource.SPOTIFY &&
+                                    pair.incomingClip?.source != CanvasSource.CUSTOM &&
                                     (pair.liveIncoming || autoMixFrames?.incoming != null)
                                 ) (1f - pair.reveal()) * clipTransitionAlpha()
                                 else clipTransitionAlpha()

@@ -11,7 +11,7 @@ import java.util.Locale
  * call site for why Spotify's Canvas gets the periodic re-tint and the other
  * three don't.
  */
-enum class CanvasSource { SPOTIFY, APPLE, OTHER }
+enum class CanvasSource { SPOTIFY, APPLE, OTHER, CUSTOM }
 
 /**
  * A looping video that stands in for a track's cover art — what Spotify calls
@@ -36,6 +36,17 @@ data class CanvasArtwork(
      * else keeps the square [url].
      */
     val portraitUrl: String? = null,
+    /** MIME type for a locally uploaded clip; null for provider clips. */
+    val mimeType: String? = null,
+    /** Where the looping window starts, in ms. CUSTOM clips only; 0 is the file start. */
+    val clipStartMs: Long = 0L,
+    /** Where the looping window ends, in ms. 0 means the file's end. */
+    val clipEndMs: Long = 0L,
+    /** Crop magnification above the cover fit. CUSTOM clips only. */
+    val zoom: Float = 1f,
+    /** Crop pan in fractions of the view width/height, -0.5..0.5. CUSTOM clips only. */
+    val offsetX: Float = 0f,
+    val offsetY: Float = 0f,
 ) {
     /**
      * Whether this clip really belongs to the track we asked about.

@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.music.bitchord.data.canvas.CanvasArtwork
+import com.music.bitchord.data.canvas.CustomCanvasStore
 import com.music.bitchord.data.canvas.CanvasRepository
 import com.music.bitchord.data.listentogether.ListenTogether
 import com.music.bitchord.data.lyrics.LyricLine
@@ -136,6 +137,10 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
 
         override fun resetManualMixPosition() = AppSettings.resetManualMixAnchor()
     }
+
+    override fun customCanvas(song: Song): CanvasArtwork? = CustomCanvasStore.artwork(app, song)
+
+    override val customCanvasRevision = CustomCanvasStore.revision
 
     override fun cachedCanvas(song: Song): CanvasArtwork? = CanvasRepository.cached(song)
 

@@ -182,6 +182,8 @@ fun SongActionsMenu(
     resolvingLinks: Boolean = false,
     /** Queue rows already belong to the queue, so hide its insertion actions. */
     fromQueue: Boolean = false,
+    /** Opens the per-track Canvas editor; offered only by the player's menu. */
+    onCustomCanvas: (() -> Unit)? = null,
 ) {
     var showingSongInfo by remember(song.videoId) { mutableStateOf(false) }
     var pickingSleepTimer by remember { mutableStateOf(false) }
@@ -381,8 +383,16 @@ fun SongActionsMenu(
 
         // The player's own: about the track playing right now rather than
         // about the song as a thing in a library.
-        if (showSleepTimer || onLyricsOffset != null || onCopyLog != null) {
+        if (showSleepTimer || onCustomCanvas != null || onLyricsOffset != null || onCopyLog != null) {
             if (startsGroup()) IosMenuSeparator()
+            onCustomCanvas?.let {
+                ActionRow(
+                    icon = SfIcons.Video,
+                    label = "Canvas",
+                    accent = palette.accent,
+                    onClick = it,
+                )
+            }
             if (showSleepTimer) {
                 ActionRow(
                     icon = SfIcons.SleepTimer,
