@@ -92,9 +92,14 @@ object LoopMix {
     /** An RMS this low is silence, whatever the stretch around it does. */
     const val SILENT_RMS = 0.01
 
-    /** How far from the end the outgoing loop is looked for, and from the start the incoming one. */
-    const val OUT_SEARCH_SEC = 60.0
-    const val IN_SEARCH_SEC = 45.0
+    /**
+     * How far from the end the outgoing loop is looked for, and from the start
+     * the incoming one. Wide enough that a quiet last minute or a vocal-heavy
+     * intro still leaves the planner somewhere to look; the analyzer's model
+     * windows must cover these ranges plus one whole loop.
+     */
+    const val OUT_SEARCH_SEC = 75.0
+    const val IN_SEARCH_SEC = 55.0
 
     /** Element <-> deck handovers: identical audio crossed this quickly is heard as one. */
     const val HANDOVER_SEC = 0.025

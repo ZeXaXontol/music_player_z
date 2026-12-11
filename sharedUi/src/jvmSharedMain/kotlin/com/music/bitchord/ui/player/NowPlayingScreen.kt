@@ -1991,7 +1991,6 @@ fun NowPlayingScreen(
                 onDismiss = { lyricsShare = null },
             )
         }
-        MixViewOverlay(hazeState = playerHaze)
     }
 
     // A landscape window — a tablet, or a phone on its side — takes an entirely
@@ -2292,9 +2291,6 @@ fun NowPlayingScreen(
                             transitionWindow = transitionWindow
                                 ?.takeIf { !scrub.scrubbing && it.end > it.start }
                                 ?.let { it.start..it.end },
-                            onMoveTransitionEnd = transitionWindow
-                                ?.takeIf { !it.loop && !scrub.scrubbing && it.end > it.start }
-                                ?.let { { seconds: Double -> PlayerSettings.setManualMixPosition(seconds) } },
                             onScrub = onScrub,
                             onScrubFinished = onScrubFinished,
                         ) {
@@ -2574,9 +2570,6 @@ fun NowPlayingScreen(
                                     transitionWindow = transitionWindow
                                         ?.takeIf { !scrub.scrubbing && it.end > it.start }
                                         ?.let { it.start..it.end },
-                                    onMoveTransitionEnd = transitionWindow
-                                        ?.takeIf { !it.loop && !scrub.scrubbing && it.end > it.start }
-                                        ?.let { { seconds: Double -> PlayerSettings.setManualMixPosition(seconds) } },
                                     onScrub = onScrub,
                                     onScrubFinished = onScrubFinished,
                                 ) {
@@ -4634,9 +4627,6 @@ fun NowPlayingScreen(
                         transitionWindow = transitionWindow
                             ?.takeIf { !scrub.scrubbing && it.end > it.start }
                             ?.let { it.start..it.end },
-                        onMoveTransitionEnd = transitionWindow
-                            ?.takeIf { !it.loop && !scrub.scrubbing && it.end > it.start }
-                            ?.let { { seconds: Double -> PlayerSettings.setManualMixPosition(seconds) } },
                         onScrub = onScrub,
                         onScrubFinished = onScrubFinished,
                     ) {

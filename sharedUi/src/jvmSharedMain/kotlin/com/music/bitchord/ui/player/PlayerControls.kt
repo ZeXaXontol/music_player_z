@@ -212,13 +212,6 @@ internal fun PlaybackOriginCaption(
 internal val SCRUBBER_LABEL_LIFT = 9.dp
 
 /**
- * Height of the scrubber's invisible touch band: [ThinSlider]'s active height
- * plus the 22dp of touch padding around the hairline. The handoff handle is
- * measured to match, so it only claims the bar's own rows.
- */
-private val SCRUBBER_HANDLE_TOUCH_HEIGHT = 34.dp
-
-/**
  * The seek bar, with elapsed and remaining either side under it and
  * [centerLabel] — the quality badge — between them.
  */
@@ -237,13 +230,6 @@ internal fun PlayerScrubber(
     transitionWindow: ClosedFloatingPointRange<Float>?,
     onScrub: (Float) -> Unit,
     onScrubFinished: () -> Unit,
-    /**
-     * Turns the transition window's end into a hand-placed handoff, called with
-     * the new end in outgoing-track seconds. Null leaves the window as a
-     * passive highlight and draws no grab handle — the callers pass one only
-     * for a planned mix, never a loop mix or a blend already running.
-     */
-    onMoveTransitionEnd: ((Double) -> Unit)? = null,
     centerLabel: @Composable BoxScope.() -> Unit = {},
 ) {
     val shown = shown()
@@ -273,73 +259,6 @@ internal fun PlayerScrubber(
                 inactiveColor = ink?.inactive ?: Color.White.copy(alpha = 0.26f),
                 markerColor = ink?.marker ?: Color.White.copy(alpha = 0.5f),
             )
-            // A grab handle on the handoff end of the known transition, so the
-            // mix can be dragged on the player itself. A sibling drawn over the
-            // slider rather than a change to its gesture: the handle takes the
-            // pointer only within its own narrow column and everywhere else the
-            // bar still seeks exactly as it did.
-            val window = transitionWindow
-            if (window != null && onMoveTransitionEnd != null && !loading && !mixing && durationMs > 0L) {
-                val trackWidth = maxWidth
-                val widthPx = with(LocalDensity.current) { trackWidth.toPx() }
-                // Read live rather than captured: the plan republishes on every
-                // nudge, and the drag must start from where the handle now is
-                // without restarting the gesture mid-drag.
-                val latestEnd by rememberUpdatedState(window.endInclusive)
-                // The planner drops an anchor behind the playhead, so the drag
-                // stops there too: a handle that could be parked over played
-                // music would jump back the moment the next plan landed.
-                val latestShown by rememberUpdatedState(shown)
-                var handleDragging by remember { mutableStateOf(false) }
-                val handleAlpha by animateFloatAsState(
-                    targetValue = if (handleDragging) 1f else 0.75f,
-                    label = "handoffHandleAlpha",
-                )
-                val handleHalf = 11.dp
-                val maxX = (trackWidth - handleHalf * 2).coerceAtLeast(0.dp)
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .offset(
-                            x = (trackWidth * window.endInclusive.coerceIn(0f, 1f) - handleHalf)
-                                .coerceIn(0.dp, maxX),
-                        )
-                        .width(handleHalf * 2)
-                        .height(SCRUBBER_HANDLE_TOUCH_HEIGHT)
-                        .pointerInput(widthPx, durationMs) {
-                            var baseEnd = 0f
-                            var totalDx = 0f
-                            detectHorizontalDragGestures(
-                                onDragStart = {
-                                    baseEnd = latestEnd
-                                    totalDx = 0f
-                                    handleDragging = true
-                                },
-                                onDragEnd = { handleDragging = false },
-                                onDragCancel = { handleDragging = false },
-                                onHorizontalDrag = { change, dragAmount ->
-                                    change.consume()
-                                    totalDx += dragAmount
-                                    val end = mixHandleEnd(baseEnd, totalDx, widthPx, latestShown)
-                                    onMoveTransitionEnd?.invoke(
-                                        end.toDouble() * durationMs / 1000.0,
-                                    )
-                                },
-                            )
-                        },
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .width(2.dp)
-                            .height(14.dp)
-                            .clip(CircleShape)
-                            .background(
-                                (ink?.active ?: Color.White).copy(alpha = handleAlpha),
-                            ),
-                    )
-                }
-            }
         }
         Box(
             modifier = Modifier
@@ -403,13 +322,6 @@ private fun MixingLabel(pulse: MixPulse, modifier: Modifier = Modifier) {
     Text(
         text = stringResource(Res.string.mixing),
         modifier = modifier
-            // Opens the mix view. Plain text that takes taps: no padding, no
-            // ripple, so it lays out exactly as the label always did and
-            // nothing around it moves when it appears.
-            .clickable(
-                indication = null,
-                interactionSource = remember { MutableInteractionSource() },
-            ) { MixViewRequest.open = true }
             .graphicsLayer {
                 alpha = pulse.cover * pulse.alpha(1f, restShare = MIXING_LABEL_REST)
                 // A buffer to fade through would cut the blend below off from the backdrop.

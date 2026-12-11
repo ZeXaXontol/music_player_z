@@ -130,6 +130,19 @@ private const val REPAINT_TIMEOUT_MS = 700L
 /** How long after a clip leaves the screen its player is released — see its onDispose. */
 private const val DEFERRED_RELEASE_MS = 1_000L
 
+/**
+ * A custom upload gets more than a handful of attempts to come back. Returning
+ * from a music video can leave the hardware decoder busy for a moment, and a
+ * surface handed back after the player closed can fail once; three attempts
+ * 600ms apart gave up while the decoder was still being released.
+ */
+private const val CUSTOM_RETRY_LIMIT = 8
+private const val CUSTOM_RETRY_BASE_DELAY_MS = 650L
+private const val CUSTOM_RETRY_MAX_DELAY_MS = 2_500L
+
+/** How long a prepared custom clip may sit with no frame before it is retried. */
+private const val CUSTOM_STALL_TIMEOUT_MS = 3_000L
+
 private val mainHandler = Handler(Looper.getMainLooper())
 
 /** Whether and when a clip plays on — see the playback gate and [onResumed]. */
@@ -268,6 +281,7 @@ internal fun AndroidCanvasArtworkPlayer(
     nowPlaying: Boolean = false,
 ) {
     val context = LocalContext.current
+    val foreground = rememberIsForeground()
 
     var url by remember(canvas) { mutableStateOf(canvas.url) }
     var rendered by remember(canvas) { mutableStateOf(false) }
@@ -305,6 +319,18 @@ internal fun AndroidCanvasArtworkPlayer(
     val reportResumed by rememberUpdatedState(onResumed)
     val teardown = remember { Teardown() }
     val gate = remember { ResumeGate() }
+
+    fun retryCustomCanvas(reason: String) {
+        if (!nowPlaying || canvas.source != CanvasSource.CUSTOM || teardown.disposed) return
+        if (retries >= CUSTOM_RETRY_LIMIT) {
+            TrackLog.w(TAG, "custom canvas retries exhausted ($reason): $url")
+            return
+        }
+        retries++
+        val waitMs = (CUSTOM_RETRY_BASE_DELAY_MS * retries).coerceAtMost(CUSTOM_RETRY_MAX_DELAY_MS)
+        TrackLog.w(TAG, "custom canvas $reason; retry $retries in ${waitMs}ms: $url")
+        mainHandler.postDelayed({ if (!teardown.disposed && !rendered) restartToken++ }, waitMs)
+    }
 
     val owned = if (nowPlaying) rememberNowPlayingDecoder(context, teardown) else null
     val player = if (nowPlaying) owned?.player ?: return else remember { newCanvasDecoder(context) }
@@ -377,12 +403,11 @@ internal fun AndroidCanvasArtworkPlayer(
                 }
                 rendered = false
                 // A local upload can fail transiently while a player sheet is
-                // being torn down and rebuilt. Retrying the same source is the
+                // being torn down and rebuilt, or while a music video still
+                // holds the hardware decoder. Retrying the same source is the
                 // only recovery open to it: there is no second rendition.
-                if (canvas.source == CanvasSource.CUSTOM && retries < 3) {
-                    retries++
-                    TrackLog.w(TAG, "custom canvas failed; retry $retries: $url", error)
-                    mainHandler.postDelayed({ if (!teardown.disposed) restartToken++ }, 600L)
+                if (canvas.source == CanvasSource.CUSTOM) {
+                    retryCustomCanvas("failed (${error.errorCodeName})")
                     return
                 }
                 if (alternate != null && alternate != url) {
@@ -457,6 +482,15 @@ internal fun AndroidCanvasArtworkPlayer(
             player.setMediaItem(item.build(), startAt)
             player.prepare()
         }
+        // A custom decoder can be prepared but never paint — usually because
+        // a surface was lost while it was being handed over. Retry rather than
+        // leaving the still sleeve up until the player is reopened.
+        if (nowPlaying && canvas.source == CanvasSource.CUSTOM) {
+            delay(CUSTOM_STALL_TIMEOUT_MS)
+            if (!rendered && foreground && !currentPausedForTransition) {
+                retryCustomCanvas("no frame after prepare")
+            }
+        }
     }
 
     // Gated on the app being on screen as well as on the caller's own state.
@@ -472,7 +506,6 @@ internal fun AndroidCanvasArtworkPlayer(
     // site can forget it. The player now runs continuously in the foreground
     // regardless of playback state, so coming back from background always has
     // a surface ready and `onRenderedFirstFrame()` fires naturally.
-    val foreground = rememberIsForeground()
     LaunchedEffect(foreground, pausedForTransition) {
         val play = foreground && !pausedForTransition
         val afterTransition = gate.heldForTransition
@@ -541,6 +574,7 @@ internal fun AndroidCanvasArtworkPlayer(
         delay(REPAINT_TIMEOUT_MS)
         if (frameTick == before) {
             rendered = false
+            if (foreground && !currentPausedForTransition) retryCustomCanvas("repaint missed")
         }
     }
 

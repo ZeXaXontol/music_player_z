@@ -1077,7 +1077,7 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
         // track and the head of the incoming one, and a track is both of those at different
         // moments, so the middle is never decoded for this. Both models read the same decoded
         // window, so its stereo buffer is paid for once. The spans match the loop mix's searches:
-        // its incoming loop is looked for in the first 45 s, its outgoing one in the last 60.
+        // its incoming loop is looked for in the first 55 s, its outgoing one in the last 75.
         val span = modelWindowSeconds()
         // Spans that the windows tile exactly, overlaps included: one window more
         // here is a whole extra pass of both models.
@@ -1568,9 +1568,9 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
          */
         const val NEUTRAL_VOCAL = 0.2
 
-        /** Model windows over the opening (~45 s) and the ending (~68 s); see [modelWindowSeconds]. */
-        const val HEAD_MODEL_WINDOWS = 2
-        const val TAIL_MODEL_WINDOWS = 3
+        /** Model windows over the opening (~64 s) and the ending (~85 s); see [modelWindowSeconds]. */
+        const val HEAD_MODEL_WINDOWS = 3
+        const val TAIL_MODEL_WINDOWS = 4
 
         /** Overlap between neighbouring model windows, so a beat on a seam is seen from both sides. */
         const val WINDOW_OVERLAP_SECONDS = 1.0

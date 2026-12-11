@@ -1181,15 +1181,6 @@ class CrossfadeController(
         // The DJ planner is Automix now; there is no separate mode switch.
         val advanced = true
 
-        // A hand-placed handoff for this pair, if the listener moved one in the
-        // mix popup. Point the popup's controls at this pair first so a nudge
-        // lands on the right tracks.
-        AppSettings.setManualMixPair(currentItem.mediaId, nextItem.mediaId)
-        val manualMixAnchor = AppSettings.manualMixAnchorFor(currentItem.mediaId, nextItem.mediaId)
-        val manualMixBeats = AppSettings.manualMixBeatsFor(currentItem.mediaId, nextItem.mediaId)
-        val manualMixCue = AppSettings.manualMixCueFor(currentItem.mediaId, nextItem.mediaId)
-        val manualMixCurve = AppSettings.manualMixCurveFor(currentItem.mediaId, nextItem.mediaId)
-
         val plan = planTransition(
             analysis = currentAnalysis,
             nextAnalysis = nextAnalysis,
@@ -1200,10 +1191,6 @@ class CrossfadeController(
             fadeSeconds = fallbackSeconds,
             mode = CrossfadeMode.SMART,
             advanced = advanced,
-            manualMixAnchor = manualMixAnchor,
-            manualMixBeats = manualMixBeats,
-            manualMixCue = manualMixCue,
-            manualMixCurve = manualMixCurve,
             automixEngine = AppSettings.automixEngine.value,
         )
         // One line per distinct verdict rather than one per 250ms tick, so the
@@ -1228,15 +1215,9 @@ class CrossfadeController(
         publishMixPreview(currentItem, nextItem, duration, nextDuration, currentAnalysis, nextAnalysis, analysisState, plan, advanced)
 
         // The loop mix first: a pair it can do never reaches the blend below.
-        // A hand-placed handoff skips it: the loop mix finds its own loop in the
-        // song's last minute, which would ignore where the listener put the mix.
-        val loop = if (manualMixAnchor == null && manualMixBeats == null) {
-            loopPlanFor(
-                player, currentItem, nextItem, currentAnalysis, nextAnalysis, duration, nextDuration, analysisState,
-            )
-        } else {
-            null
-        }
+        val loop = loopPlanFor(
+            player, currentItem, nextItem, currentAnalysis, nextAnalysis, duration, nextDuration, analysisState,
+        )
         if (loop != null && nextStreamReady(nextItem)) {
             val loopStartMs = (loop.out.loopStart * 1000).roundToLong()
             AppSettings.smartTransitionWindow.value = TransitionWindow(
@@ -2285,7 +2266,7 @@ class CrossfadeController(
         )
 
         val ids = currentItem.mediaId to nextItem.mediaId
-        val curve = AppSettings.manualMixCurveFor(ids.first, ids.second) ?: TransitionCurve.AUTO
+        val curve = TransitionCurve.AUTO
         val key = "${ids.first}|${ids.second}|${round(outStart * 20)}|${round(outEnd * 20)}|${round(inStart * 20)}|" +
             "$beats|$currentAnalysing|$nextAnalysing|${currentAnalysis.bpm}|${nextAnalysis.bpm}|" +
             "${currentAnalysis.key}|${nextAnalysis.key}|${plan.transitionStyle}|${plan.bassSwap}|$curve"
@@ -2410,7 +2391,7 @@ class CrossfadeController(
 
         AppSettings.smartMixProgress.value = 0f
         mixViewIds = outItem.mediaId to inItem.mediaId
-        val curve = AppSettings.manualMixCurveFor(outItem.mediaId, inItem.mediaId) ?: TransitionCurve.AUTO
+        val curve = TransitionCurve.AUTO
         // The blend is the picture from here; a popup opened on the plan moves onto it.
         AppSettings.smartMixPreview.value = null
         mixPreviewIds = null

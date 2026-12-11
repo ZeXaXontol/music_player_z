@@ -99,6 +99,22 @@ class LoopMixTest {
     }
 
     @Test
+    fun searchesPastTheOldMinuteForAnOutgoingLoopWhenTheTailIsQuiet() {
+        val out = analysis(120.0, 240.0, quiet = listOf(172.0 to 240.0))
+        val plan = assertNotNull(plan(out, analysis(120.0, 240.0)))
+        assertTrue(plan.out.loopStart < 240 - 60)
+        assertTrue(plan.out.loopEnd <= 175)
+    }
+
+    @Test
+    fun searchesPastTheOldIntroForAnIncomingLoopClearLater() {
+        val inn = analysis(120.0, 240.0, listOf(vocals(0.0, 120.0, 0.8f, listOf(50.0 to 65.0))))
+        val plan = assertNotNull(plan(analysis(120.0, 240.0), inn, clear, null))
+        assertTrue(plan.inn.loopStart >= 50)
+        assertTrue(plan.inn.loopEnd <= 65.5)
+    }
+
+    @Test
     fun rampsAnyTempoGapFoldingToDoubleOrHalfTimeWhenCloser() {
         val near = assertNotNull(plan(analysis(120.0, 200.0), analysis(134.0, 180.0)))
         assertEquals(1.0, near.fold)

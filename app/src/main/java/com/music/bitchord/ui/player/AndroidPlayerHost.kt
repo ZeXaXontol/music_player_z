@@ -31,7 +31,6 @@ import com.music.bitchord.playback.AutoMixVisualFeed
 import com.music.bitchord.playback.audio.bitperfect.BitPerfectOutput
 import com.music.bitchord.playback.audio.bitperfect.DacVolume
 import com.music.bitchord.playback.cast.CastController
-import com.music.bitchord.playback.smart.TransitionCurve
 import com.music.bitchord.ui.components.backdrop.backdrops.SnapshotBackdrop
 import com.music.bitchord.ui.components.backdrop.backdrops.rememberSnapshotBackdrop
 import com.music.bitchord.ui.components.backdrop.backdrops.snapshotBackdropSource
@@ -115,7 +114,6 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
         override val smartMixProgress get() = AppSettings.smartMixProgress
         override val smartMixPreview get() = AppSettings.smartMixPreview
         override val smartTransitionWindow get() = AppSettings.smartTransitionWindow
-        override val manualMixPlaced get() = AppSettings.manualMixPlaced
         override val spotifyCanvasAutoHide get() = AppSettings.effectiveSpotifyCanvasAutoHide
         override val syncedLyrics get() = AppSettings.syncedLyrics
         override val translationLanguage get() = AppSettings.translationLanguage
@@ -123,19 +121,6 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
 
         override fun setLastPlayerScreen(value: LastPlayerScreen) = AppSettings.setLastPlayerScreen(value)
         override fun setLyricsOffsetMs(value: Int) = AppSettings.setLyricsOffsetMs(value)
-        override fun setMixViewOpen(open: Boolean) {
-            AppSettings.mixViewOpen.value = open
-        }
-
-        override fun setManualMixPosition(seconds: Double) = AppSettings.setManualMixAnchor(seconds)
-
-        override fun setManualMixLength(bars: Int) = AppSettings.setManualMixBeats(bars)
-
-        override fun setManualMixCue(seconds: Double) = AppSettings.setManualMixCue(seconds)
-
-        override fun setManualMixCurve(curve: TransitionCurve) = AppSettings.setManualMixCurve(curve)
-
-        override fun resetManualMixPosition() = AppSettings.resetManualMixAnchor()
     }
 
     override fun customCanvas(song: Song): CanvasArtwork? = CustomCanvasStore.artwork(app, song)

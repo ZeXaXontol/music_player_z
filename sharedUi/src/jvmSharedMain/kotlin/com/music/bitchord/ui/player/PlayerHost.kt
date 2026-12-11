@@ -18,7 +18,6 @@ import com.music.bitchord.data.settings.MixBlend
 import com.music.bitchord.data.settings.MixTransitionView
 import com.music.bitchord.data.settings.TransitionWindow
 import com.music.bitchord.playback.AutoMixVisualState
-import com.music.bitchord.playback.smart.TransitionCurve
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -328,8 +327,6 @@ interface PlayerSettingsSource {
     /** The next transition as planned, while the mix popup is open between blends; null otherwise. */
     val smartMixPreview: StateFlow<MixTransitionView?>
     val smartTransitionWindow: StateFlow<TransitionWindow?>
-    /** True when the listener has placed the upcoming handoff by hand. */
-    val manualMixPlaced: StateFlow<Boolean>
     val spotifyCanvasAutoHide: StateFlow<Boolean>
     val syncedLyrics: StateFlow<Boolean>
     val translationLanguage: StateFlow<String>
@@ -337,18 +334,6 @@ interface PlayerSettingsSource {
 
     fun setLastPlayerScreen(value: LastPlayerScreen)
     fun setLyricsOffsetMs(value: Int)
-    /** Where the mix popup is up, so the host lays out [smartMixPreview] for it. */
-    fun setMixViewOpen(open: Boolean)
-    /** Moves the upcoming handoff to [seconds] into the outgoing track, and remembers it. */
-    fun setManualMixPosition(seconds: Double)
-    /** Sizes the upcoming blend to [bars] bars of the outgoing grid, and remembers it. */
-    fun setManualMixLength(bars: Int)
-    /** Starts the incoming track at [seconds] into it, and remembers it. */
-    fun setManualMixCue(seconds: Double)
-    /** Picks the upcoming pair's fader shape, and remembers it. */
-    fun setManualMixCurve(curve: TransitionCurve)
-    /** Hands the upcoming handoff and length back to the automatic planner. */
-    fun resetManualMixPosition()
 }
 
 /** The player's name for the installed host's settings, read where AppSettings used to be. */

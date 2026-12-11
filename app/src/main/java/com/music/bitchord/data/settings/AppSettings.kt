@@ -19,11 +19,9 @@ import com.music.bitchord.playback.AutoMixVisualFeed
 import com.music.bitchord.playback.EqLayout
 import com.music.bitchord.playback.EqualizerPreset
 import com.music.bitchord.playback.smart.AutomixEngine
-import com.music.bitchord.playback.smart.TransitionCurve
 import com.music.bitchord.ui.player.AutoMixArtworkPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import org.json.JSONObject
 
 
 /**
@@ -943,197 +941,6 @@ object AppSettings {
     val smartTransitionWindow = MutableStateFlow<TransitionWindow?>(null)
 
     /**
-     * True when the listener has placed or resized the upcoming transition by
-     * hand, so the mix popup can offer to reset it. Updated by the crossfade
-     * controller as the playing pair changes.
-     */
-    val manualMixPlaced = MutableStateFlow(false)
-
-    /**
-     * Hand-placed handoffs, keyed "outgoingMediaId->incomingMediaId", as the end
-     * of the blend in outgoing-track seconds. Persisted so a mix the listener
-     * shaped once comes back the same way when the pair plays again.
-     */
-    private val manualMixAnchors = java.util.concurrent.ConcurrentHashMap<String, Double>()
-
-    /**
-     * Hand-sized blends, keyed the same way, as a length in beats of the outgoing
-     * grid. Persisted alongside the anchors; a pair can carry either, both, or
-     * neither.
-     */
-    private val manualMixBeats = java.util.concurrent.ConcurrentHashMap<String, Int>()
-
-    /**
-     * Hand-placed entry points, keyed the same way, as seconds into the *incoming*
-     * track. A pair with no entry here cues the incoming side where the planner
-     * would; setting one lets the listener start the next song anywhere.
-     */
-    private val manualMixCues = java.util.concurrent.ConcurrentHashMap<String, Double>()
-
-    /**
-     * Hand-picked fader shapes, keyed the same way, as [TransitionCurve] names.
-     * Absent means the planner's own style for the pair.
-     */
-    private val manualMixCurves = java.util.concurrent.ConcurrentHashMap<String, String>()
-
-    /** The pair the mix popup's controls act on, set by the crossfade controller each tick. */
-    @Volatile
-    private var manualMixPair: Pair<String, String>? = null
-
-    private fun manualMixKey(outId: String, inId: String) = "$outId->$inId"
-
-    /** Where the listener placed this pair's handoff, or null to use the automatic plan. */
-    fun manualMixAnchorFor(outId: String, inId: String): Double? = manualMixAnchors[manualMixKey(outId, inId)]
-
-    /** How many beats the listener sized this pair's blend to, or null for the planner's. */
-    fun manualMixBeatsFor(outId: String, inId: String): Int? = manualMixBeats[manualMixKey(outId, inId)]
-
-    /** Where the listener starts the incoming track, or null for the planner's cue. */
-    fun manualMixCueFor(outId: String, inId: String): Double? = manualMixCues[manualMixKey(outId, inId)]
-
-    /** The fader shape the listener picked for this pair, or null for the planner's. */
-    fun manualMixCurveFor(outId: String, inId: String): TransitionCurve? =
-        manualMixCurves[manualMixKey(outId, inId)]?.let { name ->
-            runCatching { TransitionCurve.valueOf(name) }.getOrNull()
-        }?.takeIf { it != TransitionCurve.AUTO }
-
-    /** Points the popup's controls at the pair the planner is working on now. */
-    fun setManualMixPair(outId: String, inId: String) {
-        manualMixPair = outId to inId
-        val key = manualMixKey(outId, inId)
-        val placed = manualMixAnchors.containsKey(key) || manualMixBeats.containsKey(key) ||
-            manualMixCues.containsKey(key) || manualMixCurves.containsKey(key)
-        if (manualMixPlaced.value != placed) manualMixPlaced.value = placed
-    }
-
-    /**
-     * Moves where the current pair's incoming track starts, in incoming-track
-     * seconds, and remembers it. A finite cue at or after the start is kept; the
-     * planner clamps the far end to the track.
-     */
-    fun setManualMixCue(seconds: Double) {
-        val pair = manualMixPair ?: return
-        if (!seconds.isFinite() || seconds < 0.0) return
-        manualMixCues[manualMixKey(pair.first, pair.second)] = seconds
-        if (!manualMixPlaced.value) manualMixPlaced.value = true
-        persistManualMixEdits()
-    }
-
-    /** Picks the current pair's fader shape and remembers it. */
-    fun setManualMixCurve(curve: TransitionCurve) {
-        val pair = manualMixPair ?: return
-        val key = manualMixKey(pair.first, pair.second)
-        if (curve == TransitionCurve.AUTO) {
-            manualMixCurves.remove(key)
-        } else {
-            manualMixCurves[key] = curve.name
-        }
-        val placed = manualMixAnchors.containsKey(key) || manualMixBeats.containsKey(key) ||
-            manualMixCues.containsKey(key) || manualMixCurves.containsKey(key)
-        if (manualMixPlaced.value != placed) manualMixPlaced.value = placed
-        persistManualMixEdits()
-    }
-
-    /** Moves the current pair's handoff to [seconds] on the outgoing track and remembers it. */
-    fun setManualMixAnchor(seconds: Double) {
-        val pair = manualMixPair ?: return
-        if (!seconds.isFinite() || seconds <= 1.0) return
-        manualMixAnchors[manualMixKey(pair.first, pair.second)] = seconds
-        if (!manualMixPlaced.value) manualMixPlaced.value = true
-        persistManualMixEdits()
-    }
-
-    /**
-     * Sizes the current pair's blend to [bars] bars of the outgoing grid (four
-     * beats each) and remembers it. A null or non-positive value is ignored; the
-     * planner clamps the rest to the track.
-     */
-    fun setManualMixBeats(bars: Int) {
-        val pair = manualMixPair ?: return
-        if (bars <= 0) return
-        manualMixBeats[manualMixKey(pair.first, pair.second)] = bars * 4
-        if (!manualMixPlaced.value) manualMixPlaced.value = true
-        persistManualMixEdits()
-    }
-
-    /** Hands the current pair back to the automatic planner, both placement and length. */
-    fun resetManualMixAnchor() {
-        val pair = manualMixPair ?: return
-        val key = manualMixKey(pair.first, pair.second)
-        manualMixAnchors.remove(key)
-        manualMixBeats.remove(key)
-        manualMixCues.remove(key)
-        manualMixCurves.remove(key)
-        if (manualMixPlaced.value) manualMixPlaced.value = false
-        persistManualMixEdits()
-    }
-
-    /**
-     * Writes the whole hand-edit map to one preference entry as JSON.
-     *
-     * A single blob rather than a key per pair: media ids carry slashes, colons
-     * and whatever else an import hands us, and neither a preference key nor a
-     * StringSet member is a safe place for them. The map is small (a pair costs
-     * a few dozen bytes), so rewriting it on every nudge is cheap.
-     */
-    private fun persistManualMixEdits() {
-        if (!this::prefs.isInitialized) return
-        val root = JSONObject()
-        val keys = HashSet<String>(manualMixAnchors.keys)
-        keys.addAll(manualMixBeats.keys)
-        keys.addAll(manualMixCues.keys)
-        keys.addAll(manualMixCurves.keys)
-        for (key in keys) {
-            val entry = JSONObject()
-            manualMixAnchors[key]?.let { entry.put("anchor", it) }
-            manualMixBeats[key]?.let { entry.put("beats", it) }
-            manualMixCues[key]?.let { entry.put("cue", it) }
-            manualMixCurves[key]?.let { entry.put("curve", it) }
-            root.put(key, entry)
-        }
-        prefs.edit().putString(KEY_MANUAL_MIX_EDITS, root.toString()).apply()
-    }
-
-    /**
-     * Restores the hand-edit map written by [persistManualMixEdits].
-     *
-     * Values are re-checked the same way the setters check them: a hand-edited
-     * preference file or a stale entry from an older build should not put the
-     * planner somewhere it would refuse to go anyway.
-     */
-    private fun loadManualMixEdits() {
-        manualMixAnchors.clear()
-        manualMixBeats.clear()
-        manualMixCues.clear()
-        manualMixCurves.clear()
-        val raw = prefs.getString(KEY_MANUAL_MIX_EDITS, null) ?: return
-        val root = runCatching { JSONObject(raw) }.getOrNull() ?: return
-        val keys = root.keys()
-        while (keys.hasNext()) {
-            val key = keys.next()
-            val entry = root.optJSONObject(key) ?: continue
-            if (entry.has("anchor")) {
-                val anchor = entry.optDouble("anchor", Double.NaN)
-                if (anchor.isFinite() && anchor > 1.0) manualMixAnchors[key] = anchor
-            }
-            if (entry.has("beats")) {
-                val beats = entry.optInt("beats", 0)
-                if (beats > 0) manualMixBeats[key] = beats
-            }
-            if (entry.has("cue")) {
-                val cue = entry.optDouble("cue", Double.NaN)
-                if (cue.isFinite() && cue >= 0.0) manualMixCues[key] = cue
-            }
-            if (entry.has("curve")) {
-                val name = entry.optString("curve", "")
-                if (runCatching { TransitionCurve.valueOf(name) }.getOrNull()?.let { it != TransitionCurve.AUTO } == true) {
-                    manualMixCurves[key] = name
-                }
-            }
-        }
-    }
-
-    /**
      * A temporary cap on [effectiveAudioQuality], for as long as something other
      * than this phone's own speaker is playing — the BitChord watch app, whose
      * audio goes over a Bluetooth link that cannot keep up with lossless. Never
@@ -1252,10 +1059,25 @@ object AppSettings {
         syncDownloadedPlaylists.value = prefs.getBoolean(KEY_SYNC_DOWNLOADED_PLAYLISTS, false)
         downloadLikedSongs.value = prefs.getBoolean(KEY_DOWNLOAD_LIKED_SONGS, false)
         crossfadeSeconds.value = prefs.getInt(KEY_CROSSFADE, 0)
-        // Automix is the normal transition by default, but the switch and
-        // engine are preferences: a build seed must not turn them back on at
-        // every launch after someone has chosen otherwise.
-        smartFadeEnabled.value = prefs.getBoolean(KEY_SMART_FADE, true)
+        // 1.10.2 shipped Automix on with the GitHub cue finder. Existing
+        // installs may still hold a pre-1.10.2 Lite choice or a written "off",
+        // so apply that baseline once; after this their own choice wins.
+        if (!prefs.getBoolean(KEY_AUTOMIX_1102_BASELINE, false)) {
+            smartFadeEnabled.value = true
+            automixEngine.value = AutomixEngine.GITHUB
+            prefs.edit()
+                .putBoolean(KEY_AUTOMIX_1102_BASELINE, true)
+                .putBoolean(KEY_SMART_FADE, true)
+                .putString(KEY_AUTOMIX_ENGINE, AutomixEngine.GITHUB.name)
+                .apply()
+        } else {
+            smartFadeEnabled.value = prefs.getBoolean(KEY_SMART_FADE, true)
+            automixEngine.value = runCatching {
+                AutomixEngine.valueOf(
+                    prefs.getString(KEY_AUTOMIX_ENGINE, null) ?: AutomixEngine.GITHUB.name,
+                )
+            }.getOrDefault(AutomixEngine.GITHUB)
+        }
         _autoMixArtwork.value = AutoMixArtworkPreferences(
             artTransition = prefs.getBoolean(KEY_AUTOMIX_ART_TRANSITION, false),
             miniPlayerTransition = prefs.getBoolean(KEY_AUTOMIX_MINI_ART_TRANSITION, false),
@@ -1266,11 +1088,6 @@ object AppSettings {
                 prefs.getString(KEY_AUTOMIX_PERFORMANCE_MODE, null) ?: AutomixPerformanceMode.BALANCED.name,
             )
         }.getOrDefault(AutomixPerformanceMode.BALANCED)
-        automixEngine.value = runCatching {
-            AutomixEngine.valueOf(
-                prefs.getString(KEY_AUTOMIX_ENGINE, null) ?: AutomixEngine.GITHUB.name,
-            )
-        }.getOrDefault(AutomixEngine.GITHUB)
         skipSilence.value = prefs.getBoolean(KEY_SKIP_SILENCE, false)
         outputPcmMode.value = runCatching {
             OutputPcmMode.valueOf(
@@ -1441,7 +1258,6 @@ object AppSettings {
         discordButton2Text.value = prefs.getString(KEY_DISCORD_BUTTON_2_TEXT, "").orEmpty()
         discordButton2Visible.value = prefs.getBoolean(KEY_DISCORD_BUTTON_2_VISIBLE, true)
         discordInfoDismissed.value = prefs.getBoolean(KEY_DISCORD_INFO_DISMISSED, false)
-        loadManualMixEdits()
     }
 
     /**
@@ -2627,7 +2443,7 @@ object AppSettings {
     private const val KEY_DOWNLOAD_LIKED_SONGS = "download_liked_songs"
     private const val KEY_CROSSFADE = "crossfade_seconds"
     private const val KEY_SMART_FADE = "smart_fade_enabled"
-    private const val KEY_MANUAL_MIX_EDITS = "manual_mix_edits"
+    private const val KEY_AUTOMIX_1102_BASELINE = "automix_1102_baseline"
     private const val KEY_AUTOMIX_ART_TRANSITION = "automix_art_transition"
     private const val KEY_AUTOMIX_MINI_ART_TRANSITION = "automix_mini_art_transition"
     private const val KEY_SLEEP_TIMER_FADE_OUT = "sleep_timer_fade_out"
