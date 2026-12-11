@@ -155,25 +155,6 @@ interface PlayerHost {
     @Composable
     fun AudioPipelineDialog(hazeState: HazeState, isPlaying: Boolean, onDismiss: () -> Unit)
 
-    /** Casting to a network receiver. Absent, and so never drawn, where the platform has none. */
-    val castState: StateFlow<CastUi> get() = NoCast
-
-    /**
-     * The BitChord watch app as an output: the watch plays the queue the way a
-     * Cast receiver does. Absent, and so never drawn, where there is no watch.
-     */
-    val watchOutput: StateFlow<WatchOutputUi> get() = NoWatch
-
-    /** The output drawer opening: look for a watch in reach again. */
-    fun refreshWatchOutput() = Unit
-
-    /** Make the watch the speaker. */
-    fun selectWatchOutput() = Unit
-
-    /** The device picker the output drawer's Cast row opens, in the pipeline dialog's card. */
-    @Composable
-    fun CastDialog(hazeState: HazeState, onDismiss: () -> Unit) = Unit
-
     /**
      * The ⋯ menu's frost for the player's drawers and popups — see
      * [PlayerFrost]. Null where the platform can't draw it, and the drawers
@@ -334,6 +315,7 @@ interface PlayerSettingsSource {
 
     fun setLastPlayerScreen(value: LastPlayerScreen)
     fun setLyricsOffsetMs(value: Int)
+    fun setShowNerdStats(value: Boolean) = Unit
 }
 
 /** The player's name for the installed host's settings, read where AppSettings used to be. */
