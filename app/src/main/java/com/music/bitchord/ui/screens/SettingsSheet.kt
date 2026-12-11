@@ -160,9 +160,11 @@ import com.music.bitchord.data.NerdStats
 import com.music.bitchord.data.scrobbling.LastFM
 import com.music.bitchord.data.listentogether.ListenTogether
 import com.music.bitchord.data.settings.AppSettings
+import com.music.bitchord.data.settings.AutomixPerformanceMode
 import com.music.bitchord.data.settings.OutputPcmMode
 import com.music.bitchord.data.settings.BitPerfectMode
 import com.music.bitchord.playback.AudioOutputStatus
+import com.music.bitchord.playback.smart.AutomixEngine
 import com.music.bitchord.playback.audio.bitperfect.BitPerfectOutput
 import com.music.bitchord.R
 import com.music.bitchord.data.sources.DeviceCodecs
@@ -233,6 +235,9 @@ fun SettingsScreen(
     val cellularQuality by AppSettings.audioQualityCellular.collectAsStateWithLifecycle()
     val metered by AppSettings.meteredConnection.collectAsStateWithLifecycle()
     val crossfade by AppSettings.crossfadeSeconds.collectAsStateWithLifecycle()
+    val smartFade by AppSettings.smartFadeEnabled.collectAsStateWithLifecycle()
+    val automixEngine by AppSettings.automixEngine.collectAsStateWithLifecycle()
+    val automixPerformance by AppSettings.automixPerformanceMode.collectAsStateWithLifecycle()
     val skipSilence by AppSettings.skipSilence.collectAsStateWithLifecycle()
     val sleepTimerFadeOut by AppSettings.sleepTimerFadeOut.collectAsStateWithLifecycle()
     val dolbyAtmos by AppSettings.dolbyAtmos.collectAsStateWithLifecycle()
@@ -808,6 +813,47 @@ fun SettingsScreen(
                         onSliderValue = { AppSettings.setCrossfadeSeconds(it.roundToInt()) },
                         valueRange = 0f..12f,
                         steps = 11,
+                    )
+                }
+            }
+            val automixTitle = stringResource(R.string.automix)
+            row(automixTitle, "automix", "auto mix", "mix", "dj", "beta") {
+                BypassedByBitPerfect(bitPerfectReady) {
+                    SettingsSubRow(
+                        title = automixTitle,
+                        subtitle = stringResource(
+                            if (smartFade) {
+                                R.string.automix_enabled_subtitle
+                            } else {
+                                R.string.automix_disabled_subtitle
+                            },
+                        ),
+                        checked = smartFade,
+                        onCheckedChange = AppSettings::setSmartFadeEnabled,
+                    )
+                }
+            }
+            val automixEngineTitle = stringResource(R.string.automix_engine)
+            row(automixEngineTitle, "automix", "engine", "model", "cue") {
+                BypassedByBitPerfect(bitPerfectReady) {
+                    SettingsRow(
+                        icon = SfIcons.AutoAwesome,
+                        title = automixEngineTitle,
+                        subtitle = stringResource(R.string.automix_engine_subtitle),
+                        value = automixEngineLabel(automixEngine),
+                        onClick = { onOpenChoice(SettingsChoiceKind.AUTOMIX_ENGINE) },
+                    )
+                }
+            }
+            val automixPerformanceTitle = stringResource(R.string.automix_performance)
+            row(automixPerformanceTitle, "automix", "performance", "cpu", "analysis") {
+                BypassedByBitPerfect(bitPerfectReady) {
+                    SettingsRow(
+                        icon = SfIcons.GraphicEq,
+                        title = automixPerformanceTitle,
+                        subtitle = stringResource(R.string.automix_performance_subtitle),
+                        value = automixPerformanceLabel(automixPerformance),
+                        onClick = { onOpenChoice(SettingsChoiceKind.AUTOMIX_PERFORMANCE) },
                     )
                 }
             }
@@ -2911,8 +2957,44 @@ enum class SettingsChoiceKind(@param:StringRes val title: Int) {
     AUDIO_QUALITY_CELLULAR(R.string.on_mobile_data),
     DOWNLOAD_QUALITY(R.string.download_quality),
     BIT_PERFECT(R.string.bit_perfect_output),
+    AUTOMIX_ENGINE(R.string.automix_engine),
+    AUTOMIX_PERFORMANCE(R.string.automix_performance),
     FONT(R.string.font),
 }
+
+@Composable
+private fun automixEngineLabel(engine: AutomixEngine): String = stringResource(
+    when (engine) {
+        AutomixEngine.LITE -> R.string.automix_engine_lite
+        AutomixEngine.GITHUB -> R.string.automix_engine_github
+    },
+)
+
+@Composable
+private fun automixEngineDetail(engine: AutomixEngine): String = stringResource(
+    when (engine) {
+        AutomixEngine.LITE -> R.string.automix_engine_lite_subtitle
+        AutomixEngine.GITHUB -> R.string.automix_engine_github_subtitle
+    },
+)
+
+@Composable
+private fun automixPerformanceLabel(mode: AutomixPerformanceMode): String = stringResource(
+    when (mode) {
+        AutomixPerformanceMode.EFFICIENT -> R.string.automix_mode_efficient
+        AutomixPerformanceMode.BALANCED -> R.string.automix_mode_balanced
+        AutomixPerformanceMode.PERFORMANCE -> R.string.automix_mode_performance
+    },
+)
+
+@Composable
+private fun automixPerformanceDetail(mode: AutomixPerformanceMode): String = stringResource(
+    when (mode) {
+        AutomixPerformanceMode.EFFICIENT -> R.string.automix_mode_efficient_subtitle
+        AutomixPerformanceMode.BALANCED -> R.string.automix_mode_balanced_subtitle
+        AutomixPerformanceMode.PERFORMANCE -> R.string.automix_mode_performance_subtitle
+    },
+)
 
 /** The main page's list of categories: a glyph and a name each, and a chevron into it. */
 @Composable
@@ -3006,6 +3088,35 @@ fun SettingsChoicePage(
                     // Leaving the mode needs no warning; entering it hands
                     // volume to the DAC, at full scale.
                     if (mode == BitPerfectMode.OFF) AppSettings.setBitPerfectMode(mode) else onConfirmBitPerfect(mode)
+                }
+            }
+
+            SettingsChoiceKind.AUTOMIX_ENGINE -> {
+                val selected by AppSettings.automixEngine.collectAsStateWithLifecycle()
+                ChoiceGroup(
+                    // Automatic first: it is the engine enabled by default.
+                    options = listOf(AutomixEngine.GITHUB, AutomixEngine.LITE),
+                    selected = selected,
+                    label = { automixEngineLabel(it) },
+                    detail = { automixEngineDetail(it) },
+                    footer = stringResource(R.string.automix_engine_footer),
+                ) { engine ->
+                    AppSettings.setAutomixEngine(engine)
+                    onChosen()
+                }
+            }
+
+            SettingsChoiceKind.AUTOMIX_PERFORMANCE -> {
+                val selected by AppSettings.automixPerformanceMode.collectAsStateWithLifecycle()
+                ChoiceGroup(
+                    options = AutomixPerformanceMode.entries,
+                    selected = selected,
+                    label = { automixPerformanceLabel(it) },
+                    detail = { automixPerformanceDetail(it) },
+                    footer = stringResource(R.string.automix_performance_warning),
+                ) { mode ->
+                    AppSettings.setAutomixPerformanceMode(mode)
+                    onChosen()
                 }
             }
 
