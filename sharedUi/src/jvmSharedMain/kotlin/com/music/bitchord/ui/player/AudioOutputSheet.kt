@@ -146,7 +146,7 @@ private fun ShowStatsRow(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = Icons.Rounded.BarChart,
+                imageVector = Icons.Rounded.GraphicEq,
                 contentDescription = null,
                 tint = Color.White.copy(alpha = 0.7f),
                 modifier = Modifier.size(20.dp),
