@@ -4029,7 +4029,7 @@ private fun BitChordApp(
                                 if (it.label == "Play") stringResource(R.string.listen_now) else (it.label ?: "")
                             }
                         }
-                        else -> null
+                        else -> ""
                     },
                     // Every page, in either material, uses separated floating
                     // circles over the shared gradient — no full-width pane.
