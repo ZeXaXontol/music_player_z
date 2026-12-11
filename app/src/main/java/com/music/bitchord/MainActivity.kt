@@ -4026,7 +4026,7 @@ private fun BitChordApp(
                             detail != null -> detail.title
                             selectedMoodGenre != null -> selectedMoodGenre?.title.orEmpty()
                             else -> tabs[selectedTab].let {
-                                if (it.label == "Play") stringResource(R.string.listen_now) else it.label
+                                if (it.label == "Play") stringResource(R.string.listen_now) else (it.label ?: "")
                             }
                         }
                         else -> null
