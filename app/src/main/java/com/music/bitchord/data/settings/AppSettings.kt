@@ -1252,8 +1252,10 @@ object AppSettings {
         syncDownloadedPlaylists.value = prefs.getBoolean(KEY_SYNC_DOWNLOADED_PLAYLISTS, false)
         downloadLikedSongs.value = prefs.getBoolean(KEY_DOWNLOAD_LIKED_SONGS, false)
         crossfadeSeconds.value = prefs.getInt(KEY_CROSSFADE, 0)
-        // Automix is the normal transition and uses the GitHub cue finder.
-        smartFadeEnabled.value = true
+        // Automix is the normal transition by default, but the switch and
+        // engine are preferences: a build seed must not turn them back on at
+        // every launch after someone has chosen otherwise.
+        smartFadeEnabled.value = prefs.getBoolean(KEY_SMART_FADE, true)
         _autoMixArtwork.value = AutoMixArtworkPreferences(
             artTransition = prefs.getBoolean(KEY_AUTOMIX_ART_TRANSITION, false),
             miniPlayerTransition = prefs.getBoolean(KEY_AUTOMIX_MINI_ART_TRANSITION, false),
@@ -1264,7 +1266,11 @@ object AppSettings {
                 prefs.getString(KEY_AUTOMIX_PERFORMANCE_MODE, null) ?: AutomixPerformanceMode.BALANCED.name,
             )
         }.getOrDefault(AutomixPerformanceMode.BALANCED)
-        automixEngine.value = AutomixEngine.GITHUB
+        automixEngine.value = runCatching {
+            AutomixEngine.valueOf(
+                prefs.getString(KEY_AUTOMIX_ENGINE, null) ?: AutomixEngine.GITHUB.name,
+            )
+        }.getOrDefault(AutomixEngine.GITHUB)
         skipSilence.value = prefs.getBoolean(KEY_SKIP_SILENCE, false)
         outputPcmMode.value = runCatching {
             OutputPcmMode.valueOf(
