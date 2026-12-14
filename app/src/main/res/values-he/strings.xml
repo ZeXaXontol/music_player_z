@@ -1633,6 +1633,8 @@
     <string name="automix_engine_subtitle">Chooses how the cues are picked from the analysis</string>
     <string name="automix_engine_lite">ZeXa Lite</string>
     <string name="automix_engine_lite_subtitle">Beat grid, downbeats and vocal-safe run-ups. Fast and predictable, and the default.</string>
+    <string name="automix_engine_zexa_two">ZeXa #2</string>
+    <string name="automix_engine_zexa_two_subtitle">Cross-checked beat, downbeat, energy and vocal analysis before a plan lands. One short loop cycle, a final-third exit, tempo ramp and an echo/filter/cut fallback instead of repeating the same loop.</string>
     <string name="automix_engine_github">Automix Engine</string>
     <string name="automix_engine_github_subtitle">Ported from VertexSelection/automix-engine: moves cues onto the beat where the drums and bass actually arrive, and pulls the exit off a sustained vocal. Uses the same downloaded models.</string>
     <string name="automix_engine_footer">Both engines use the same on-device models. The engine only changes where the transition starts and ends, not how the two tracks are blended.</string>
