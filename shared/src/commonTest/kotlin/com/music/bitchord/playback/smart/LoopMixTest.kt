@@ -61,7 +61,8 @@ class LoopMixTest {
         inn: TrackAnalysis,
         sungOut: List<LoopMix.Span>? = clear,
         sungIn: List<LoopMix.Span>? = clear,
-    ) = LoopMix.plan(out, out.duration, inn, inn.duration, 0.0, sungOut, sungIn)
+        engine: AutomixEngine = AutomixEngine.LITE,
+    ) = LoopMix.plan(out, out.duration, inn, inn.duration, 0.0, sungOut, sungIn, engine = engine)
 
     @Test
     fun loopsWholeBarsOutgoingNearItsEndIncomingAtItsStart() {
@@ -75,6 +76,25 @@ class LoopMixTest {
         assertTrue(plan.out.loopEnd <= 199.5)
         assertTrue(plan.out.loopStart > 200 - 60)
         assertEquals(0.5, plan.inn.loopStart, 1e-9)
+    }
+
+    @Test
+    fun zexaTwoTakesOneShortLoopFromTheFinalThird() {
+        val out = analysis(120.0, 200.0)
+        val plan = assertNotNull(plan(out, analysis(120.0, 180.0), engine = AutomixEngine.ZEXA_TWO))
+        assertTrue(plan.out.loopStart >= 200 * 0.65 - 1)
+        assertEquals(2, plan.out.bars)
+        assertEquals(2 * (60.0 / 120 * 4), plan.out.loopEnd - plan.out.loopStart, 1e-9)
+        assertEquals(2, plan.inn.bars)
+    }
+
+    @Test
+    fun zexaTwoUsesFourBarsAbove125Bpm() {
+        val plan = assertNotNull(
+            plan(analysis(130.0, 200.0), analysis(130.0, 180.0), engine = AutomixEngine.ZEXA_TWO),
+        )
+        assertEquals(4, plan.out.bars)
+        assertEquals(4 * (60.0 / 130 * 4), plan.out.loopEnd - plan.out.loopStart, 1e-9)
     }
 
     @Test

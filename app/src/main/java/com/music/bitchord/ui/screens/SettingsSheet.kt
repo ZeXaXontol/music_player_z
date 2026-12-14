@@ -2862,6 +2862,7 @@ enum class SettingsChoiceKind(@param:StringRes val title: Int) {
 @Composable
 private fun automixEngineLabel(engine: AutomixEngine): String = stringResource(
     when (engine) {
+        AutomixEngine.ZEXA_TWO -> R.string.automix_engine_zexa_two
         AutomixEngine.LITE -> R.string.automix_engine_lite
         AutomixEngine.GITHUB -> R.string.automix_engine_github
     },
@@ -2870,6 +2871,7 @@ private fun automixEngineLabel(engine: AutomixEngine): String = stringResource(
 @Composable
 private fun automixEngineDetail(engine: AutomixEngine): String = stringResource(
     when (engine) {
+        AutomixEngine.ZEXA_TWO -> R.string.automix_engine_zexa_two_subtitle
         AutomixEngine.LITE -> R.string.automix_engine_lite_subtitle
         AutomixEngine.GITHUB -> R.string.automix_engine_github_subtitle
     },
@@ -2991,8 +2993,8 @@ fun SettingsChoicePage(
             SettingsChoiceKind.AUTOMIX_ENGINE -> {
                 val selected by AppSettings.automixEngine.collectAsStateWithLifecycle()
                 ChoiceGroup(
-                    // Automatic first: it is the engine enabled by default.
-                    options = listOf(AutomixEngine.GITHUB, AutomixEngine.LITE),
+                    // ZeXa #2 first: it is the second-generation cue finder.
+                    options = listOf(AutomixEngine.ZEXA_TWO, AutomixEngine.LITE, AutomixEngine.GITHUB),
                     selected = selected,
                     label = { automixEngineLabel(it) },
                     detail = { automixEngineDetail(it) },

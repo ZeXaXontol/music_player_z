@@ -175,6 +175,8 @@ object LoopMix {
         sungIn: List<Span>? = null,
         outVideo: Boolean = false,
         inVideo: Boolean = false,
+        /** The cue-finder generation asking; ZeXa #2 asks for its short-loop plan. */
+        engine: AutomixEngine = AutomixEngine.LITE,
         /** Filled with why there is no plan, when there isn't one. */
         why: StringBuilder? = null,
     ): Plan? {
@@ -186,23 +188,42 @@ object LoopMix {
 
         // outgoing: the latest instrumental loop that ends before the song does
         val outEnd = outDuration - 0.5
-        val outFirst = max(earliestOutSec, outDuration - OUT_SEARCH_SEC)
+        val zexaTwo = engine == AutomixEngine.ZEXA_TWO
+        // ZeXa #2 keeps one loop cycle and exits in the final third rather than
+        // hunting the whole outro. Below 125 BPM that is two bars; at a faster
+        // tempo four bars keeps the cycle in the same 6-8 s pocket.
+        val outFirst = if (zexaTwo) {
+            max(earliestOutSec, outDuration * 0.65)
+        } else {
+            max(earliestOutSec, outDuration - OUT_SEARCH_SEC)
+        }
+        val outBars = if (zexaTwo) {
+            if (60 / outGrid.beatSec > 125) intArrayOf(4) else intArrayOf(2)
+        } else {
+            LOOP_LENGTHS
+        }
         val outPick = firstClean(
             candidates = { bars -> loopsBetween(out.tailBeats, outGrid, outFirst, outEnd, bars).asReversed() },
             analysis = out,
             sung = sungOut,
             beatSec = outGrid.beatSec,
             count = outCount,
+            lengths = outBars,
         ) ?: return null.also { why?.append("outgoing: ")?.append(outCount) }
 
-        // incoming: the earliest instrumental loop in its opening
-        val inEnd = min(IN_SEARCH_SEC + LOOP_BARS * inGrid.barSec, inDuration - 20)
+        // incoming: the earliest instrumental loop in its opening. ZeXa #2 uses
+        // the same short lengths as the exit, so the handoff never stretches
+        // into a long repeating bed just because the entry has four bars free.
+        val inBars = if (zexaTwo) outBars else LOOP_LENGTHS
+        val inWindowBars = if (zexaTwo) inBars.max() else LOOP_BARS
+        val inEnd = min(IN_SEARCH_SEC + inWindowBars * inGrid.barSec, inDuration - 20)
         val inPick = firstClean(
             candidates = { bars -> loopsBetween(inn.headBeats, inGrid, 0.0, inEnd, bars) },
             analysis = inn,
             sung = sungIn,
             beatSec = inGrid.beatSec,
             count = inCount,
+            lengths = inBars,
         ) ?: return null.also { why?.append("incoming: ")?.append(inCount) }
 
         val outBeat = (outPick.end - outPick.start) / (outPick.bars * 4)
@@ -332,8 +353,9 @@ object LoopMix {
         sung: List<Span>?,
         beatSec: Double,
         count: Rejections,
+        lengths: IntArray = LOOP_LENGTHS,
     ): Clean? {
-        for (bars in LOOP_LENGTHS) {
+        for (bars in lengths) {
             val loops = candidates(bars)
             if (loops.isEmpty()) continue
             count.loops += loops.size

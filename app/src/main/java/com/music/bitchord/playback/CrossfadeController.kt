@@ -1195,7 +1195,7 @@ class CrossfadeController(
         )
         // One line per distinct verdict rather than one per 250ms tick, so the
         // log says what the planner decided for this pair without burying it.
-        val verdict = "${plan.reason}|${plan.transitionStyle}|fade=${plan.fadeMs}" +
+        val verdict = "${AppSettings.automixEngine.value}|${plan.reason}|${plan.transitionStyle}|fade=${plan.fadeMs}" +
             "|cue=${plan.incomingCueTime}|rate=${plan.incomingPlaybackRate}" +
             "|vocalOverlap=${"%.2f".format(Locale.ROOT, plan.vocalOverlap)}" +
             "|advanced=$advanced|lock=${plan.phaseLock}|variant=${plan.filterVariant}|echo=${plan.echoSeconds}" +
@@ -2269,7 +2269,7 @@ class CrossfadeController(
         val curve = TransitionCurve.AUTO
         val key = "${ids.first}|${ids.second}|${round(outStart * 20)}|${round(outEnd * 20)}|${round(inStart * 20)}|" +
             "$beats|$currentAnalysing|$nextAnalysing|${currentAnalysis.bpm}|${nextAnalysis.bpm}|" +
-            "${currentAnalysis.key}|${nextAnalysis.key}|${plan.transitionStyle}|${plan.bassSwap}|$curve"
+            "${currentAnalysis.key}|${nextAnalysis.key}|${AppSettings.automixEngine.value}|${plan.transitionStyle}|${plan.bassSwap}|$curve"
         if (key == mixPreviewKey && mixPreviewIds == ids && AppSettings.smartMixPreview.value != null) return
         mixPreviewKey = key
 
@@ -2613,7 +2613,8 @@ class CrossfadeController(
             noteLoopVerdict(pair, null, "waiting on lyrics")
             return null
         }
-        val key = "$pair|${System.identityHashCode(currentAnalysis)}|${System.identityHashCode(nextAnalysis)}"
+        val engine = AppSettings.automixEngine.value
+        val key = "$pair|${engine.name}|${System.identityHashCode(currentAnalysis)}|${System.identityHashCode(nextAnalysis)}"
         val cached = loopPlanned
         // Kept while its loop is still far enough ahead to set up; a seek past
         // that plans again from the new playhead.
@@ -2629,6 +2630,7 @@ class CrossfadeController(
             earliestOutSec = player.currentPosition / 1000.0 + LOOP_SETUP_SECONDS,
             sungOut = outLyrics.spans,
             sungIn = inLyrics.spans,
+            engine = engine,
             why = why,
         )
         loopPlanKey = key

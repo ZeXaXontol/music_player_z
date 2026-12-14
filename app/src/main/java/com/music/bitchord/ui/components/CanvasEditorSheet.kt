@@ -39,6 +39,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.music.bitchord.data.canvas.CanvasRepository
+import com.music.bitchord.data.canvas.CanvasSource
 import com.music.bitchord.data.canvas.CustomCanvasStore
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.ui.player.CanvasArtworkPlayer
@@ -70,7 +72,10 @@ fun CanvasEditorSheet(
     // video/local key; edits and removal go to that entry, not a new alias.
     val entryKey = entry?.key ?: key
     val global = remember(revision) { CustomCanvasStore.entry(context, CustomCanvasStore.GLOBAL_KEY) }
-    val duration = entry?.durationMs ?: 0L
+    val providerCanvas = remember(revision, song.videoId, song.title, song.artist) {
+        CanvasRepository.cached(song)
+    }
+    val duration = entry?.durationMs ?: global?.durationMs ?: 0L
     val isGif = entry?.mimeType == "image/gif"
 
     var trimStart by remember(entry?.file?.path) { mutableFloatStateOf(entry?.trimStartMs?.toFloat() ?: 0f) }
@@ -196,9 +201,23 @@ fun CanvasEditorSheet(
                     onChange = { offsetY = it },
                 )
             } else {
+                val active = when {
+                    global != null -> "Custom global"
+                    providerCanvas != null -> providerCanvas.source.canvasLabel()
+                    song.isVideo -> "Video YouTube"
+                    else -> null
+                }
+                val durationNote = when {
+                    global != null && global.durationMs > 0 ->
+                        " · ${(global.durationMs / 1000f).roundToInt()} detik"
+                    else -> ""
+                }
                 Text(
-                    text = "Belum ada Canvas untuk lagu ini" +
-                        if (global != null) ". Canvas global akan dipakai sampai lagu ini punya sendiri." else ".",
+                    text = if (active != null) {
+                        "Canvas aktif: $active$durationNote. Memilih berkas di bawah membuat Canvas khusus untuk lagu ini."
+                    } else {
+                        "Belum ada Canvas untuk lagu ini."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -292,6 +311,13 @@ fun CanvasEditorSheet(
             Spacer(Modifier.height(4.dp))
         }
     }
+}
+
+private fun CanvasSource.canvasLabel(): String = when (this) {
+    CanvasSource.SPOTIFY -> "Spotify Canvas"
+    CanvasSource.APPLE -> "Apple motion artwork"
+    CanvasSource.CUSTOM -> "Custom Canvas"
+    CanvasSource.OTHER -> "Track Canvas"
 }
 
 @Composable

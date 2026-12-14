@@ -502,11 +502,15 @@ private fun incomingStartPoint(analysis: TrackAnalysis): Double =
 
 /** The incoming cue under the chosen [AutomixEngine]; the engine never crosses tracks. */
 private fun incomingCueFor(engine: AutomixEngine, analysis: TrackAnalysis, nextLength: Double): Double =
-    if (engine == AutomixEngine.GITHUB) {
+    if (engine.rhythmEntrance) {
         refineIncomingCueGitHub(analysis, nextLength)
     } else {
         incomingStartPoint(analysis)
     }
+
+/** Engines that enter where the arrangement lands rather than at the raw intro. */
+private val AutomixEngine.rhythmEntrance: Boolean
+    get() = this == AutomixEngine.GITHUB || this == AutomixEngine.ZEXA_TWO
 
 // ---------------------------------------------------------------------------
 // Apple-style Automix: fixed-length phrase mixes (8 or 16 bars)
@@ -1494,7 +1498,7 @@ fun planTransition(
         playbackTime = max(0.0, currentTime.orZero()),
         handEdited = manualMixAnchor != null || manualMixBeats != null ||
             manualMixCue != null || manualMixCurve != null ||
-            automixEngine == AutomixEngine.GITHUB,
+            automixEngine.rhythmEntrance,
     )
 }
 
@@ -1578,14 +1582,19 @@ private fun planTransitionInner(
     }
     // Ranked once and kept: the best is the anchor (what [resolveMixOutAnchor]
     // answers), and the rest are where an advanced plan looks for a vocal-free exit.
-    val rankedMixOuts = rankMixOutCandidates(analysis, finalMixAnchor, length)
+    val rankedMixOuts = rankMixOutCandidates(
+        analysis = analysis,
+        contentEnd = finalMixAnchor,
+        duration = length,
+        preferLowEnergy = automixEngine == AutomixEngine.ZEXA_TWO,
+    )
     val automaticMixOut = rankedMixOuts.firstOrNull()
         ?.let { MixOutAnchor(it.time, it.type, it.discardedMusicSeconds) }
         ?: MixOutAnchor(finalMixAnchor, "content_end", 0.0)
     // The GitHub engine keeps the ranked exit but pulls it off a sustained
     // outgoing vocal onto the next quiet downbeat, the way the reference
     // renderer finds its vocal-safe endpoint. A hand-placed exit is never moved.
-    val mixOutAnchor = if (automixEngine != AutomixEngine.GITHUB || manualMixAnchor != null) {
+    val mixOutAnchor = if (!automixEngine.rhythmEntrance || manualMixAnchor != null) {
         automaticMixOut
     } else {
         val safe = vocalSafeMixOutAnchor(analysis, automaticMixOut.time, finalMixAnchor, length)
@@ -1648,17 +1657,29 @@ private fun planTransitionInner(
     if (policy.tier == TransitionTier.PLAIN_CROSSFADE) {
         val transitionStart = max(0.0, mixAnchor - standardFade)
         val started = playbackTime >= transitionStart
+        // ZeXa #2 refuses the one gesture that makes a weak pair sound like
+        // nothing happened: a flat constant-power fade. With no trusted grid
+        // the filter ride still works (it is driven by progress, not beats),
+        // so the handoff is at least audible as a mix.
+        val zexaTwo = automixEngine == AutomixEngine.ZEXA_TWO
         return TransitionPlan(
             shouldStart = started,
             markerVisible = true,
             transitionStart = transitionStart,
             transitionEnd = mixAnchor,
             fadeSeconds = mixAnchor - transitionStart,
-            transitionStyle = TransitionStyle.EQUAL_POWER,
+            transitionStyle = if (zexaTwo) TransitionStyle.DJ_FILTER else TransitionStyle.EQUAL_POWER,
             incomingCueTime = manualCue ?: incomingCueFor(automixEngine, nextAnalysis, nextLength),
             vocalOverlap = if (curve == TransitionCurve.VOCAL_DUCK) 1.0 else 0.0,
+            filterSweep = if (zexaTwo) FILTER_SWEEP else 0.0,
+            filterVariant = FilterTransitionVariant.SWEEP,
             policyReasons = policy.reasons,
-            reason = if (started) "smart-plain-crossfade" else "before-plain-crossfade-window",
+            reason = when {
+                zexaTwo && started -> "zexa-two-filter-fallback"
+                zexaTwo -> "before-zexa-two-filter-fallback"
+                started -> "smart-plain-crossfade"
+                else -> "before-plain-crossfade-window"
+            },
         )
     }
 
@@ -1669,22 +1690,28 @@ private fun planTransitionInner(
     // sounds right for these.
     if (isUnmixablePair(analysis, nextAnalysis)) {
         val exit = manual ?: finalMixAnchor
-        // A hand-sized fade still applies here: these pairs get a plain
-        // crossfade, but its length is the listener's if they set one.
+        // A hand-sized fade still applies here: its length is the listener's
+        // if they set one, whichever gesture the engine picks.
         val bpm = analysis.bpm.orZero()
         val fade = if (manualBeats != null && bpm > 0) manualBeats * 60.0 / bpm else standardFade
         val transitionStart = max(0.0, exit - fade)
         val incomingCueTime = manualCue ?: incomingCueFor(automixEngine, nextAnalysis, nextLength)
         val started = playbackTime >= transitionStart
+        // ZeXa #2 refuses a flat crossfade even for a pair no tempo match can
+        // save: the sweep and bass handoff are driven by progress, so they stay
+        // usable where a beat-matched blend would smear two grids together.
+        val zexaTwo = automixEngine == AutomixEngine.ZEXA_TWO
         return TransitionPlan(
             shouldStart = started,
             markerVisible = true,
             transitionStart = transitionStart,
             transitionEnd = exit,
             fadeSeconds = exit - transitionStart,
-            transitionStyle = TransitionStyle.EQUAL_POWER,
+            transitionStyle = if (zexaTwo) TransitionStyle.DJ_FILTER else TransitionStyle.EQUAL_POWER,
             incomingCueTime = incomingCueTime,
             incomingHandoffTime = incomingCueTime,
+            filterSweep = if (zexaTwo) FILTER_SWEEP else 0.0,
+            filterVariant = FilterTransitionVariant.SWEEP,
             vocalOverlap = when (curve) {
                 TransitionCurve.SMOOTH -> 0.0
                 TransitionCurve.VOCAL_DUCK -> 1.0
@@ -1698,7 +1725,12 @@ private fun planTransitionInner(
                 )
             },
             policyReasons = policy.reasons + "unmixable-pair",
-            reason = if (started) "smart-unmixable-crossfade" else "before-unmixable-crossfade",
+            reason = when {
+                zexaTwo && started -> "zexa-two-unmixable-filter"
+                zexaTwo -> "before-zexa-two-unmixable-filter"
+                started -> "smart-unmixable-crossfade"
+                else -> "before-unmixable-crossfade"
+            },
         )
     }
 
@@ -1797,7 +1829,7 @@ private fun planTransitionInner(
     // A hand-picked entry may sit past the automatic skip cap on purpose, and
     // the GitHub engine's whole point is entering where the arrangement does;
     // only the Lite planner's own cues are pulled back.
-    return if (handEdited || automixEngine == AutomixEngine.GITHUB) {
+    return if (handEdited || automixEngine.rhythmEntrance) {
         finished
     } else {
         capIncomingSkip(finished, nextAnalysis, nextLength)
@@ -1966,7 +1998,7 @@ private fun mixPlan(
     // where the arrangement actually lands. The outgoing handoff stays where
     // the plan put it, so only the incoming side moves.
     val pickedIncomingCue = manualCue
-        ?: rawIncomingCueTime.takeIf { automixEngine == AutomixEngine.GITHUB }
+        ?: rawIncomingCueTime.takeIf { automixEngine.rhythmEntrance }
     if (pickedIncomingCue != null) finalIncomingCueTime = pickedIncomingCue
     val planIncomingHandoffTime =
         if (pickedIncomingCue != null) {

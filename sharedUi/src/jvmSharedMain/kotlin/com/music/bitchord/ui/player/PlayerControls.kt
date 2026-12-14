@@ -48,6 +48,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -62,12 +63,14 @@ import androidx.compose.ui.draw.alpha
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -83,6 +86,7 @@ import androidx.compose.material.icons.rounded.Watch
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
@@ -126,6 +130,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.music.bitchord.data.canvas.CanvasArtwork
+import com.music.bitchord.data.canvas.CanvasSource
+import com.music.bitchord.playback.smart.AutomixEngine
 import com.music.bitchord.ui.components.LINE_FADE
 import com.music.bitchord.ui.graphics.fadingEdges
 import com.music.bitchord.ui.haptics.Haptic
@@ -398,6 +407,11 @@ internal fun PlaybackQualityLabel(
 internal fun SleeveNerdStats(
     song: Song,
     modifier: Modifier = Modifier,
+    /** The Canvas or video actually on screen, for the expanded stats. */
+    canvas: CanvasArtwork? = null,
+    videoMode: Boolean = false,
+    position: PlaybackPosition? = null,
+    durationMs: Long = 0L,
     /** The button under the stats; nothing where the player offers none. */
     bestPart: @Composable () -> Unit = {},
 ) {
@@ -406,21 +420,32 @@ internal fun SleeveNerdStats(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier,
     ) {
-        if (showNerdStats) NerdStatsLines(song)
+        if (showNerdStats) {
+            NerdStatsLines(song, canvas, videoMode, position, durationMs)
+        }
         bestPart()
     }
 }
 
 /**
  * Stats for nerds: the measured stream, and under it what Automix's analysis
- * is doing.
+ * is doing. Tapping either line opens the same values in a draggable card,
+ * where the lines can wrap instead of being cut to the sleeve's width.
  */
 @Composable
-private fun NerdStatsLines(song: Song) {
+private fun NerdStatsLines(
+    song: Song,
+    canvas: CanvasArtwork?,
+    videoMode: Boolean,
+    position: PlaybackPosition?,
+    durationMs: Long,
+) {
     val nerdStats by NerdStats.current.collectAsStateWithLifecycle()
     val smartFadeOn by PlayerSettings.smartFadeEnabled.collectAsStateWithLifecycle()
     val smartAnalysis by PlayerSettings.smartAnalysis.collectAsStateWithLifecycle()
     val automixDetail by PlayerSettings.automixDetail.collectAsStateWithLifecycle()
+    val automixEngine by PlayerSettings.automixEngine.collectAsStateWithLifecycle()
+    var showAll by remember { mutableStateOf(false) }
     // A party doesn't mix, and doesn't analyse for one either — see
     // [com.music.bitchord.playback.CrossfadeController]. So the two flows above
     // simply stop moving there, and the stats line has to say why rather than
@@ -443,7 +468,24 @@ private fun NerdStatsLines(song: Song) {
             blurRadius = 4f,
         ),
     )
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    val automixLine = when {
+        inParty -> stringResource(Res.string.automix_stopped_in_party)
+        song.isVideoOrigin -> stringResource(Res.string.automix_not_supported_video)
+        automixDetail != null -> automixDetail!!
+        else -> stringResource(
+            Res.string.automix_analysis_status,
+            smartAnalysis.current.localizedLabel(),
+            smartAnalysis.next.localizedLabel(),
+        )
+    }
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            role = Role.Button,
+        ) { showAll = true },
+    ) {
         nerdStats?.describe()?.let { stats ->
             Text(
                 text = stats,
@@ -459,26 +501,7 @@ private fun NerdStatsLines(song: Song) {
         // than a stat.
         if (smartFadeOn) {
             Text(
-                // Both sides always named, even when they agree, so the line
-                // reads the same way every time and the eye can find the half
-                // it wants without re-parsing the sentence.
-                text = when {
-                    // Ahead of the video case because it is the broader one:
-                    // in a party nothing is analysed for any song, video or
-                    // not, so naming the video limitation there would describe
-                    // a rule that is not the one in force.
-                    inParty -> stringResource(Res.string.automix_stopped_in_party)
-                    song.isVideoOrigin ->
-                        stringResource(Res.string.automix_not_supported_video)
-                    // The detailed line once the controller has one: each song's
-                    // grid, then the planned mix — the loops and what cleared them.
-                    automixDetail != null -> automixDetail!!
-                    else -> stringResource(
-                        Res.string.automix_analysis_status,
-                        smartAnalysis.current.localizedLabel(),
-                        smartAnalysis.next.localizedLabel(),
-                    )
-                },
+                text = automixLine,
                 style = nerdStyle,
                 // Dimmer than the measured line above it: that one describes
                 // the audio, this one describes the app, and the ranking
@@ -491,7 +514,143 @@ private fun NerdStatsLines(song: Song) {
                 textAlign = TextAlign.Center,
             )
         }
+        if (showAll) {
+            AllStatsDialog(
+                automixEngine = automixEngine,
+                automixLine = automixLine.takeIf { smartFadeOn },
+                canvas = canvas,
+                videoMode = videoMode,
+                position = position,
+                durationMs = durationMs,
+                measured = nerdStats?.describe(),
+                onDismiss = { showAll = false },
+            )
+        }
     }
+}
+
+/** The expanded stats: same readings, room to read them, draggable and sized to its lines. */
+@Composable
+private fun AllStatsDialog(
+    automixEngine: AutomixEngine,
+    automixLine: String?,
+    canvas: CanvasArtwork?,
+    videoMode: Boolean,
+    position: PlaybackPosition?,
+    durationMs: Long,
+    measured: String?,
+    onDismiss: () -> Unit,
+) {
+    var drag by remember { mutableStateOf(IntOffset.Zero) }
+    val canvasText = when {
+        canvas != null -> canvas.source.label()
+        videoMode -> stringResource(Res.string.canvas_source_video)
+        else -> null
+    }
+    val total = durationMs.coerceAtLeast(0L)
+    val now = position?.positionMs?.coerceIn(0L, total.takeIf { it > 0L } ?: Long.MAX_VALUE) ?: 0L
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(Modifier.fillMaxSize().padding(24.dp)) {
+            Surface(
+                color = Color.Black.copy(alpha = 0.88f),
+                contentColor = Color.White,
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .offset { drag }
+                    .widthIn(min = 250.dp, max = 360.dp)
+                    .animateContentSize()
+                    .pointerInput(Unit) {
+                        detectDragGestures { change, amount ->
+                            change.consume()
+                            drag = IntOffset(
+                                (drag.x + amount.x).roundToInt(),
+                                (drag.y + amount.y).roundToInt(),
+                            )
+                        }
+                    },
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    Text(
+                        text = stringResource(Res.string.all_stats_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                    )
+                    Text(
+                        text = stringResource(
+                            Res.string.all_stats_automix,
+                            automixEngine.label(),
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.75f),
+                    )
+                    if (automixLine != null) {
+                        Text(
+                            text = automixLine,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.55f),
+                        )
+                    }
+                    Text(
+                        text = if (canvasText != null) {
+                            stringResource(Res.string.all_stats_canvas, canvasText)
+                        } else {
+                            stringResource(Res.string.all_stats_canvas_none)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.75f),
+                    )
+                    if (total > 0L) {
+                        Text(
+                            text = stringResource(
+                                Res.string.all_stats_playback,
+                                formatTime(now),
+                                formatTime(total),
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.75f),
+                        )
+                        Text(
+                            text = stringResource(
+                                Res.string.all_stats_remaining,
+                                formatTime((total - now).coerceAtLeast(0L)),
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.75f),
+                        )
+                    }
+                    if (measured != null) {
+                        Text(
+                            text = measured,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.55f),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CanvasSource.label(): String = when (this) {
+    CanvasSource.SPOTIFY -> stringResource(Res.string.canvas_source_spotify)
+    CanvasSource.APPLE -> stringResource(Res.string.canvas_source_apple)
+    CanvasSource.CUSTOM -> stringResource(Res.string.canvas_source_custom)
+    CanvasSource.OTHER -> stringResource(Res.string.canvas_source_other)
+}
+
+@Composable
+private fun AutomixEngine.label(): String = when (this) {
+    AutomixEngine.ZEXA_TWO -> stringResource(Res.string.automix_engine_zexa_two)
+    AutomixEngine.LITE -> stringResource(Res.string.automix_engine_lite)
+    AutomixEngine.GITHUB -> stringResource(Res.string.automix_engine_github)
 }
 
 /**

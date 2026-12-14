@@ -20,15 +20,15 @@ import java.io.IOException
 import java.security.MessageDigest
 
 /**
- * Automix's two ONNX models, fetched once from a GitHub release instead of
- * riding in every APK.
+ * Automix's two ONNX models: shipped in the APK and seeded into `filesDir` on
+ * first use, with a GitHub-release fetch only as a recovery path.
  *
- * They are 31 MB between them, and most installs never turn Automix on, so
- * shipping them made every download and every update a third larger for a
- * feature few use. They are fetched the first time Automix is switched on (or
- * at launch, if it already is) into the same `filesDir` paths the APK used to
- * unpack them to — so anyone who had Automix running before keeps their copies
- * and downloads nothing.
+ * They are 31 MB between them. Earlier versions downloaded them on demand to
+ * keep the APK smaller, but that made Automix depend on a published release
+ * asset; installing a build without one left every transition on a plain
+ * crossfade. Now the same bytes ride in `assets/` and are verified by size and
+ * SHA-256 before the trackers open them. The fetch remains for an install
+ * whose files were deleted, or for a future model update.
  *
  * Until both are on disk the trackers simply find no model, and Automix falls
  * back to plain crossfades, exactly as it does for any other analysis failure.
@@ -82,6 +82,8 @@ object AutomixModels {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
+    private val seedLock = Any()
+    @Volatile private var appContext: Context? = null
     @Volatile private var filesDir: File? = null
     private var job: Job? = null
     private var failedAt = 0L
@@ -93,10 +95,12 @@ object AutomixModels {
     fun install(context: Context) {
         synchronized(lock) {
             if (filesDir != null) return
+            appContext = context.applicationContext
             filesDir = context.applicationContext.filesDir
         }
-        if (ALL.all(::isPresent)) _state.value = State.Ready
         scope.launch {
+            seedBundledModels()
+            if (ALL.all(::isPresent)) _state.value = State.Ready
             AppSettings.smartFadeEnabled.collect { on ->
                 // Switching Automix on is the user asking for it now, so a
                 // recent failure does not hold this attempt back.
@@ -125,7 +129,7 @@ object AutomixModels {
     /**
      * Settings' Delete: removes both models (and any half-finished download)
      * to free the space. Refused while a download is running. The caller turns
-     * Automix off first, or the next analysis pass would fetch them straight back.
+     * Automix off first; switching it back on reseeds from the APK assets.
      */
     fun delete(): Boolean {
         synchronized(lock) {
@@ -141,6 +145,54 @@ object AutomixModels {
         }
         Log.i(TAG, "Automix models deleted")
         return true
+    }
+
+    /**
+     * Copies the APK's model bytes into `filesDir` whenever a verified copy is
+     * missing. Both are checked against [Model.bytes] and [Model.sha256], so a
+     * partially written `.part` can never be mistaken for a model.
+     */
+    private fun seedBundledModels() {
+        synchronized(seedLock) {
+            val context = appContext ?: return
+            for (model in ALL) {
+                val target = fileFor(model) ?: continue
+                if (target.length() == model.bytes) continue
+                val part = File(target.parentFile, "${model.fileName}.part")
+                try {
+                    val asset = context.assets.open(model.fileName)
+                    asset.use { input ->
+                        part.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    if (part.length() != model.bytes || sha256(part) != model.sha256) {
+                        Log.w(TAG, "Bundled ${model.fileName} did not verify; leaving it for the fetch")
+                        part.delete()
+                        continue
+                    }
+                    if (!part.renameTo(target)) {
+                        part.copyTo(target, overwrite = true)
+                        part.delete()
+                    }
+                    Log.i(TAG, "Seeded ${model.fileName} from APK assets")
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not seed ${model.fileName} from APK assets", e)
+                    part.delete()
+                }
+            }
+        }
+    }
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                digest.update(buffer, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 
     private fun fileFor(model: Model): File? = filesDir?.let { File(it, model.fileName) }
@@ -162,7 +214,17 @@ object AutomixModels {
                 return
             }
             if (!force && failedAt != 0L && SystemClock.elapsedRealtime() - failedAt < RETRY_AFTER_MS) return
-            job = scope.launch { fetchMissing() }
+            job = scope.launch {
+                // A deleted copy, or one this build's assets can supply, does
+                // not need the network at all. The fetch below is only the
+                // recovery path when the bundled bytes are wrong or absent.
+                seedBundledModels()
+                if (ALL.all(::isPresent)) {
+                    _state.value = State.Ready
+                    return@launch
+                }
+                fetchMissing()
+            }
         }
     }
 

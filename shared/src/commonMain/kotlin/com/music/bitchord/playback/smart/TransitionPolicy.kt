@@ -413,6 +413,17 @@ private fun resolveContentEnd(analysis: TrackAnalysis, contentEnd: Double, durat
         ?: duration.orZero().takeIf { it != 0.0 }
         ?: analysis.duration.orZero()
 
+/** Typical loud end of a curve, used to normalise a candidate's quietness. */
+private fun energyReference(curve: List<EnergySample>): Double? {
+    val sorted = curve.map { it.energy }.filter { it.isFinite() }.sorted()
+    return sorted.getOrNull(floor(sorted.size * 0.9).toInt())
+}
+
+private fun energyAround(curve: List<EnergySample>, time: Double, seconds: Double): Double? {
+    val values = curve.filter { it.time.isFinite() && it.time >= time - seconds && it.time <= time + seconds }
+    return values.map { it.energy }.filter { it.isFinite() }.average().takeIf { it.isFinite() }
+}
+
 /**
  * Ranks a track's analyzed mix-out candidates as places for a transition to
  * end, best first.
@@ -427,19 +438,37 @@ fun rankMixOutCandidates(
     analysis: TrackAnalysis,
     contentEnd: Double = 0.0,
     duration: Double = 0.0,
+    /** ZeXa #2 adds quietness (RMS/low band) to the structural score. */
+    preferLowEnergy: Boolean = false,
 ): List<RankedMixCandidate> {
     val end = resolveContentEnd(analysis, contentEnd, duration)
     if (end <= 0) return emptyList()
+    val lowReference = if (preferLowEnergy) energyReference(analysis.lowEnergyCurve) else null
+    val fullReference = if (preferLowEnergy) energyReference(analysis.energyCurve) else null
     return mixOutCandidatesOf(analysis, end)
         .map { candidate ->
             val measured = audibleSecondsBetween(analysis, candidate.time, end)
             // With no energy curve there is no way to tell skipped music from skipped silence, so
             // the raw gap is charged in full and the budget errs toward playing the track.
+            var rankScore = candidate.score + (MIX_OUT_TYPE_SCORE[candidate.type] ?: 0.0)
+            if (preferLowEnergy) {
+                // Thin, quiet exits leave room for the incoming groove. Low-band
+                // quiet matters more than broadband loudness because a kick
+                // under the new track is the first thing that clashes.
+                val low = energyAround(analysis.lowEnergyCurve, candidate.time, 1.2)
+                val full = energyAround(analysis.energyCurve, candidate.time, 1.2)
+                if (low != null && lowReference != null && lowReference > 0) {
+                    rankScore += 0.5 * (1.0 - (low / lowReference).coerceIn(0.0, 1.5))
+                }
+                if (full != null && fullReference != null && fullReference > 0) {
+                    rankScore += 0.25 * (1.0 - (full / fullReference).coerceIn(0.0, 1.5))
+                }
+            }
             RankedMixCandidate(
                 time = candidate.time,
                 score = candidate.score,
                 type = candidate.type,
-                rankScore = candidate.score + (MIX_OUT_TYPE_SCORE[candidate.type] ?: 0.0),
+                rankScore = rankScore,
                 discardedMusicSeconds = measured ?: max(0.0, end - candidate.time),
                 measured = measured != null,
             )
@@ -474,10 +503,13 @@ fun resolveMixOutAnchor(
  * vocal-safe run-ups. [GITHUB] ports the rhythm-entrance rescoring from
  * VertexSelection/automix-engine, which moves both anchors onto the point
  * where the drums and bass actually arrive instead of the structural cue
- * model's pick. Both use the same downloaded models; the engine is a
- * decision layer, not another weight file.
+ * model's pick. [ZEXA_TWO] keeps that cue model and adds the second-generation
+ * loop/tempo/vocal refinements: one short loop cycle, a final-third exit, no
+ * plain-crossfade fallback and a beat ramp that stays audible. All three use
+ * the same downloaded models; the engine is a decision layer, not another
+ * weight file.
  */
-enum class AutomixEngine { LITE, GITHUB }
+enum class AutomixEngine { LITE, GITHUB, ZEXA_TWO }
 
 /** The GitHub engine only looks this far into the incoming track for a cue. */
 private const val GITHUB_EARLY_FRACTION = 0.35

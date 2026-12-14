@@ -1046,9 +1046,14 @@ fun NowPlayingScreen(
     // track" check lives.
     val spotifyCanvasAutoHide by PlayerSettings.spotifyCanvasAutoHide.collectAsStateWithLifecycle()
     val mixing by PlayerSettings.smartMixInProgress.collectAsStateWithLifecycle()
+    // Priority is the listener's own choice first: a per-track or global
+    // custom Canvas outranks the video, and only then does the YouTube
+    // picture / catalogue Canvas get its turn.
+    val customCanvasRevision by PlayerPlatform.host.customCanvasRevision.collectAsStateWithLifecycle()
+    val customCanvas = remember(song, customCanvasRevision) { PlayerPlatform.host.customCanvas(song) }
     // A music video plays its own picture where the sleeve is — see
     // [MusicVideoSurface] — and takes the place of any animated cover.
-    val videoMode = showsMusicVideo(song)
+    val videoMode = showsMusicVideo(song) && customCanvas == null
     // Square video thumbnails: the picture takes the sleeve's own slot, cropped
     // to it, in place of the full-width box at the video's shape.
     val squareVideo = videoMode && VideoThumbnails.square
@@ -2505,6 +2510,10 @@ fun NowPlayingScreen(
                             // they leave it along with the rest of the player.
                             SleeveNerdStats(
                                 song = song,
+                                canvas = sessionCanvas,
+                                videoMode = videoMode,
+                                position = position,
+                                durationMs = durationMs,
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .padding(horizontal = 10.dp, vertical = 8.dp)
@@ -2802,6 +2811,52 @@ fun NowPlayingScreen(
                             .then(if (!frostOff) Modifier.hazeSource(queueHaze, zIndex = -1f) else Modifier)
                             .graphicsLayer { alpha = fullArtworkBackdropAlpha },
                     )
+                }
+
+                // A music video is the player's backdrop, not a card in it: edge to
+                // edge and cropped to the screen, with the controls composed over
+                // it. Mounted here so it sits above the static/mesh backdrop and
+                // below everything the player draws on top.
+                if (videoMode && !sideways) {
+                    WhileShown({ !collapsePastHalf && !docking() }) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black)
+                                .graphicsLayer {
+                                    alpha = (1f - p() * 2f).coerceIn(0f, 1f)
+                                    translationX = swipeSettle.value * (1f - p())
+                                },
+                        ) {
+                            if (!videoRendered) VideoLoadingBackdrop(Modifier.fillMaxSize())
+                            MusicVideoSurface(
+                                videoId = song.videoId,
+                                fit = false,
+                                onRenderedChanged = { videoRendered = it },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            Box(
+                                Modifier
+                                    .matchParentSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            0f to Color.Black.copy(alpha = 0.34f),
+                                            0.28f to Color.Transparent,
+                                            0.60f to Color.Transparent,
+                                            1f to Color.Black.copy(alpha = 0.58f),
+                                        ),
+                                    ),
+                            )
+                            VideoCornerControls(
+                                fullscreen = false,
+                                onToggleFullscreen = enterFullscreen,
+                                onOpenQuality = { showVideoQuality = true },
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 52.dp, end = 16.dp),
+                            )
+                        }
+                    }
                 }
 
                 // Mount once, behind the controls. A known portrait aspect changes the
@@ -4033,6 +4088,10 @@ fun NowPlayingScreen(
                             WhileShown({ !collapsePastHalf }) {
                                 SleeveNerdStats(
                                     song = song,
+                                    canvas = sessionCanvas,
+                                    videoMode = videoMode,
+                                    position = position,
+                                    durationMs = durationMs,
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
                                         .padding(horizontal = 10.dp, vertical = 8.dp)
@@ -4053,75 +4112,6 @@ fun NowPlayingScreen(
                                 )
                             }
                         }
-
-                        // The music video, across the player's whole width — the
-                        // same gutters as everything under it — at its own shape,
-                        // centred where the sleeve's square sits. Not the sleeve's
-                        // width: that square is bounded by the screen's height, so
-                        // on a phone it is narrower than the screen. Nor its paused
-                        // shrink: a video doesn't breathe. Put away for the
-                        // collapse into the lyrics or the queue, where the thumbnail
-                        // is the still sleeve, and for the trip to the mini player,
-                        // which takes the picture over.
-                        if (videoMode) {
-                            WhileShown({ !collapsePastHalf && !docking() }) {
-                                val videoAspect by PlayerPlatform.host.musicVideoAspect
-                                    .collectAsStateWithLifecycle()
-                                val aspect = videoAspect.coerceIn(1f, 2.4f)
-                                Box(
-                                    modifier = Modifier
-                                        .offset {
-                                            if (squareVideo) {
-                                                val side = artSize().roundToPx()
-                                                return@offset IntOffset(
-                                                    fromStart(artStart().roundToPx().toFloat(), side.toFloat()).roundToInt(),
-                                                    artTop().roundToPx(),
-                                                )
-                                            }
-                                            val height = (boxWidthPx / aspect).roundToInt()
-                                            val centre = (artTop() + artSize() / 2).roundToPx()
-                                            IntOffset(0, centre - height / 2)
-                                        }
-                                        .layout { measurable, _ ->
-                                            val width = if (squareVideo) artSize().roundToPx() else boxWidthPx
-                                            val height = if (squareVideo) width else (boxWidthPx / aspect).roundToInt()
-                                            val placeable = measurable.measure(Constraints.fixed(width, height))
-                                            layout(width, height) { placeable.placeRelative(0, 0) }
-                                        }
-                                        .graphicsLayer {
-                                            alpha = (1f - p() * 2f).coerceIn(0f, 1f)
-                                            translationX = swipeSettle.value * (1f - p())
-                                        },
-                                ) {
-                                    // Black with a spinner under the picture until
-                                    // its first frame lands.
-                                    if (!videoRendered) {
-                                        VideoLoadingBackdrop(
-                                            Modifier
-                                                .fillMaxSize()
-                                                .clip(RoundedCornerShape(10.dp)),
-                                        )
-                                    }
-                                    MusicVideoSurface(
-                                        videoId = song.videoId,
-                                        fit = !squareVideo,
-                                        onRenderedChanged = { videoRendered = it },
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .clip(RoundedCornerShape(10.dp)),
-                                    )
-                                    VideoCornerControls(
-                                        fullscreen = false,
-                                        onToggleFullscreen = enterFullscreen,
-                                        onOpenQuality = { showVideoQuality = true },
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .padding(8.dp),
-                                    )
-                                }
-                            }
-                        }
-
 
                         // ---- Title + menu ----
                         Row(

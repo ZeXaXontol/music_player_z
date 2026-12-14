@@ -1118,8 +1118,7 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
                 "windows=${regions.size} vocalWindows=${regions.count { it.vocalWindow != null }}",
         )
 
-        return WholeTrack(
-                TrackAnalysis(
+        val analysis = TrackAnalysis(
                     status = TrackAnalysis.STATUS_READY,
                     trackId = trackId,
                     duration = effectiveDuration,
@@ -1155,8 +1154,59 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
                 tailBeats = tailSide,
                 vocalWindows = regions.mapNotNull { it.vocalWindow },
                 levelWindows = regions.mapNotNull { it.levelWindow },
-            ),
+            )
+        return WholeTrack(crosscheck(analysis))
+    }
+
+    /**
+     * Validates the model/DSP agreement before the result is published or
+     * persisted. This is deliberately a final gate rather than another model
+     * pass: it drops data that cannot be aligned (a mask whose length no longer
+     * matches the energy curve, non-monotonic curves, downbeats outside the
+     * track) and reconciles the two grids when head and tail disagree only
+     * because one of them is weak. Everything downstream can then treat a
+     * ready result as internally consistent.
+     */
+    private fun crosscheck(analysis: TrackAnalysis): TrackAnalysis {
+        if (analysis.status != TrackAnalysis.STATUS_READY || analysis.bpm <= 0.0) return analysis
+        val duration = analysis.duration
+        fun inside(time: Double) = time.isFinite() && time >= 0.0 && (duration <= 0.0 || time <= duration + 0.05)
+        val head = analysis.headBeats
+        val tail = analysis.tailBeats
+        val grid = when {
+            tail != null && head != null && tail.confidence >= head.confidence -> tail
+            head != null -> head
+            else -> tail
+        }
+        val bpm = grid?.bpm?.takeIf { it.isFinite() && it > 0.0 } ?: analysis.bpm
+        val beatInterval = analysis.beatInterval.takeIf { it.isFinite() && it > 0.0 }
+            ?: (60.0 / bpm)
+        val energyOrdered = analysis.energyCurve.zipWithNext().all { (a, b) -> b.time >= a.time }
+        val energy = analysis.energyCurve.filter { it.time.isFinite() && it.energy.isFinite() }
+        val mask = analysis.vocalActivityMask.takeIf { energyOrdered && it.size == energy.size }.orEmpty()
+        val downbeats = analysis.downbeats.filter(::inside).distinct().sorted()
+        val lowEnergy = analysis.lowEnergyCurve.filter { it.time.isFinite() && it.energy.isFinite() }
+        val contentEnd = analysis.contentEndTime.takeIf { it > 0.0 } ?: duration
+        val checked = analysis.copy(
+            bpm = bpm,
+            beatInterval = beatInterval,
+            beatConfidence = grid?.confidence ?: analysis.beatConfidence,
+            downbeats = downbeats,
+            energyCurve = if (energyOrdered) energy else emptyList(),
+            lowEnergyCurve = lowEnergy,
+            vocalActivityMask = mask,
+            contentEndTime = contentEnd,
         )
+        if (checked != analysis) {
+            Log.d(
+                TAG,
+                "Cross-checked ${analysis.trackId}: bpm=$bpm grid=${grid?.confidence ?: 0.0} " +
+                    "downbeats=${downbeats.size}/${analysis.downbeats.size} " +
+                    "energy=${checked.energyCurve.size}/${analysis.energyCurve.size} " +
+                    "mask=${checked.vocalActivityMask.size}/${analysis.vocalActivityMask.size}",
+            )
+        }
+        return checked
     }
 
     /**
