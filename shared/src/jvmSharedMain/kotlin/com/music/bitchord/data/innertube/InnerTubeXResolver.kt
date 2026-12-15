@@ -315,6 +315,22 @@ object InnerTubeXResolver {
         skipClients: Set<String> = emptySet(),
         ageRestricted: Boolean = false,
     ): VideoStream? {
+        val first = extractVideoAt(videoId, maxHeight, skipClients, ageRestricted)
+        if (first != null || maxHeight <= VIDEO_FALLBACK_HEIGHT) return first
+        TrackLog.d(
+            TAG,
+            "video: nothing at ${maxHeight}p; retrying at ${VIDEO_FALLBACK_HEIGHT}p",
+            about = videoId,
+        )
+        return extractVideoAt(videoId, VIDEO_FALLBACK_HEIGHT, skipClients, ageRestricted)
+    }
+
+    private suspend fun extractVideoAt(
+        videoId: String,
+        maxHeight: Int,
+        skipClients: Set<String>,
+        ageRestricted: Boolean,
+    ): VideoStream? {
         innerTube.cookie = Innertube.cookie
         innerTube.visitorData = Innertube.ensureVisitorData()
         innerTube.locale = YouTubeLocale(gl = Innertube.currentRegion, hl = Innertube.currentLanguage)
@@ -413,6 +429,7 @@ object InnerTubeXResolver {
     private const val PLAYER_CONFIG_URL =
         "https://raw.githubusercontent.com/ZemerTeam/zemer-cipher/master/library/src/main/assets/player_configs.json"
     private const val LOW_KBPS = 64
+    private const val VIDEO_FALLBACK_HEIGHT = 720
     /** Itag 774, Premium's Opus rung. */
     private const val PREMIUM_OPUS_KBPS = 256
     private const val EXCLUDE_MS = 10 * 60 * 1000L

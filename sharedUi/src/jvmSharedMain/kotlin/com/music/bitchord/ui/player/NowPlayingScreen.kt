@@ -2493,16 +2493,6 @@ fun NowPlayingScreen(
                                             onRenderedChanged = { videoRendered = it },
                                             modifier = Modifier.fillMaxSize(),
                                         )
-                                        if (!panelOpen) {
-                                            VideoCornerControls(
-                                                fullscreen = false,
-                                                onToggleFullscreen = enterFullscreen,
-                                                onOpenQuality = { showVideoQuality = true },
-                                                modifier = Modifier
-                                                    .align(Alignment.TopEnd)
-                                                    .padding(8.dp),
-                                            )
-                                        }
                                     }
                                 }
                             }
@@ -2846,14 +2836,6 @@ fun NowPlayingScreen(
                                             1f to Color.Black.copy(alpha = 0.58f),
                                         ),
                                     ),
-                            )
-                            VideoCornerControls(
-                                fullscreen = false,
-                                onToggleFullscreen = enterFullscreen,
-                                onOpenQuality = { showVideoQuality = true },
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(top = 52.dp, end = 16.dp),
                             )
                         }
                     }

@@ -170,8 +170,8 @@ object MusicVideoEngine {
     /** What the loaded stream was asked for, so a failed high one can step down once. */
     private var loadedCap = 0
 
-    /** Videos whose held height wouldn't decode here, played at [AUTO_HEIGHT] instead. */
-    private val stepDown = HashSet<String>()
+    /** Videos whose requested height wouldn't decode here, and the rung to try next. */
+    private val stepDown = HashMap<String, Int>()
 
     private val _playing = MutableStateFlow(false)
 
@@ -239,9 +239,16 @@ object MusicVideoEngine {
                     return
                 }
             }
-            // Above 1080p YouTube serves VP9 and AV1, which not every phone
-            // decodes: one more try on the H.264 ladder before giving up.
-            if (loadedCap > AUTO_HEIGHT && stepDown.add(id)) {
+            // Higher rungs may be VP9 or AV1, which not every phone decodes:
+            // walk down through Full HD to the normal HD rung before giving up.
+            val next = when {
+                loadedCap > AUTO_HEIGHT -> AUTO_HEIGHT
+                loadedCap > FALLBACK_HEIGHT -> FALLBACK_HEIGHT
+                else -> null
+            }
+            if (next != null && stepDown[id] != next) {
+                stepDown[id] = next
+                TrackLog.w(TAG, "video: ${loadedCap}p failed; retrying at ${next}p", about = id)
                 load(id)
                 return
             }
@@ -364,8 +371,9 @@ object MusicVideoEngine {
     private fun capFor(videoId: String): Int {
         val metered = AppSettings.meteredConnection.value == true
         val auto = if (metered) METERED_HEIGHT else AUTO_HEIGHT
-        val held = _quality.value.held ?: return auto
-        return if (videoId in stepDown) minOf(held, AUTO_HEIGHT) else held
+        val desired = _quality.value.held ?: auto
+        val fallback = stepDown[videoId] ?: return desired
+        return minOf(desired, fallback)
     }
 
     /** A refusal from googlevideo itself, as opposed to a decoder or network failure. */
@@ -527,9 +535,10 @@ object MusicVideoEngine {
     /** Narrower than this is a cover held still, not a picture worth showing. */
     private const val MIN_VIDEO_ASPECT = 1.2f
 
-    /** Where Auto opens, as on the web player: the top of YouTube's H.264 ladder. */
+    /** Where Auto opens: Full HD first, then the HD rung when that is unavailable. */
     private const val AUTO_HEIGHT = 1080
-    private const val METERED_HEIGHT = 480
+    private const val FALLBACK_HEIGHT = 720
+    private const val METERED_HEIGHT = 720
     private const val KEY_QUALITY = "quality"
 
     /** The same as the audio's: googlevideo's ways of refusing a URL. */
