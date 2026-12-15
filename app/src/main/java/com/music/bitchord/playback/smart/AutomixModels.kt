@@ -134,6 +134,11 @@ object AutomixModels {
         scope.launch {
             seedBundledModels()
             if (ALL.all(::isPresent)) _state.value = State.Ready
+            launch {
+                AppSettings.automixEngine.collect { engine ->
+                    if (engine == AutomixEngine.ZEXA_TWO) seedBundledModels()
+                }
+            }
             AppSettings.smartFadeEnabled.collect { on ->
                 // Switching Automix on is the user asking for it now, so a
                 // recent failure does not hold this attempt back.
@@ -188,7 +193,8 @@ object AutomixModels {
     private fun seedBundledModels() {
         synchronized(seedLock) {
             val context = appContext ?: return
-            for (model in ALL + WHISPER) {
+            val models = if (AppSettings.automixEngine.value == AutomixEngine.ZEXA_TWO) ALL + WHISPER else ALL
+            for (model in models) {
                 val target = fileFor(model) ?: continue
                 if (target.length() == model.bytes) continue
                 val part = File(target.parentFile, "${model.fileName}.part")

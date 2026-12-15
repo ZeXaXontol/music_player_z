@@ -1091,6 +1091,7 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
         val headEnd = minOf(effectiveDuration, HEAD_MODEL_WINDOWS * span - (HEAD_MODEL_WINDOWS - 1) * WINDOW_OVERLAP_SECONDS)
         val tailStart = max(0.0, effectiveDuration - (TAIL_MODEL_WINDOWS * span - (TAIL_MODEL_WINDOWS - 1) * WINDOW_OVERLAP_SECONDS))
         val regions = ArrayList<Region>()
+        val wantWhisper = AppSettings.automixEngine.value == AutomixEngine.ZEXA_TWO
         for ((from, to) in modelWindows(headEnd, tailStart, effectiveDuration, span)) {
             // Checked between windows: an abort leaves a window missing, which
             // is indistinguishable from one the models found nothing in — and
@@ -1098,7 +1099,8 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
             // standing in. A result assembled out of a half-finished analysis
             // is worse than none.
             if (stopped) return WholeTrack(null)
-            val wantSpeech = WhisperSpectrogram.available && (from <= 0.001 || from >= effectiveDuration - 90.0)
+            val wantSpeech = wantWhisper && WhisperSpectrogram.available &&
+                (from <= 0.001 || from >= effectiveDuration - 90.0)
             region(openSource, from, to, features, wantSpeech = wantSpeech)?.let(regions::add)
         }
         if (stopped) return WholeTrack(null)
