@@ -62,7 +62,20 @@ class LoopMixTest {
         sungOut: List<LoopMix.Span>? = clear,
         sungIn: List<LoopMix.Span>? = clear,
         engine: AutomixEngine = AutomixEngine.LITE,
-    ) = LoopMix.plan(out, out.duration, inn, inn.duration, 0.0, sungOut, sungIn, engine = engine)
+        speechOut: LoopMix.Speech? = null,
+        speechIn: LoopMix.Speech? = null,
+    ) = LoopMix.plan(
+        out,
+        out.duration,
+        inn,
+        inn.duration,
+        0.0,
+        sungOut,
+        sungIn,
+        speechOut = speechOut,
+        speechIn = speechIn,
+        engine = engine,
+    )
 
     @Test
     fun loopsWholeBarsOutgoingNearItsEndIncomingAtItsStart() {
@@ -86,6 +99,43 @@ class LoopMixTest {
         assertEquals(2, plan.out.bars)
         assertEquals(2 * (60.0 / 120 * 4), plan.out.loopEnd - plan.out.loopStart, 1e-9)
         assertEquals(2, plan.inn.bars)
+    }
+
+    @Test
+    fun zexaTwoUsesWhisperPhrasesWhenItsWindowsCoverTheLoop() {
+        val out = analysis(120.0, 200.0)
+        val inn = analysis(120.0, 180.0)
+        val outSpeech = LoopMix.Speech(
+            listOf(LoopMix.Span(140.0, 160.0)),
+            listOf(LoopMix.Span(120.0, 200.0)),
+        )
+        val inSpeech = LoopMix.Speech(emptyList(), listOf(LoopMix.Span(0.0, 180.0)))
+        val plan = assertNotNull(
+            plan(out, inn, engine = AutomixEngine.ZEXA_TWO, speechOut = outSpeech, speechIn = inSpeech),
+        )
+        assertTrue(plan.out.loopStart >= 160.0)
+        assertEquals(LoopMix.Check.WHISPER, plan.out.checkedBy)
+        assertEquals(LoopMix.Check.WHISPER, plan.inn.checkedBy)
+    }
+
+    @Test
+    fun zexaTwoDoesNotTreatAnUncoveredLoopAsSilent() {
+        val out = analysis(120.0, 200.0)
+        val partial = LoopMix.Speech(
+            listOf(LoopMix.Span(130.0, 160.0)),
+            listOf(LoopMix.Span(120.0, 150.0)),
+        )
+        assertNull(
+            plan(
+                out,
+                analysis(120.0, 180.0),
+                null,
+                null,
+                engine = AutomixEngine.ZEXA_TWO,
+                speechOut = partial,
+                speechIn = LoopMix.Speech(emptyList(), listOf(LoopMix.Span(0.0, 180.0))),
+            ),
+        )
     }
 
     @Test

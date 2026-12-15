@@ -20,10 +20,12 @@ import java.io.IOException
 import java.security.MessageDigest
 
 /**
- * Automix's two ONNX models: shipped in the APK and seeded into `filesDir` on
- * first use, with a GitHub-release fetch only as a recovery path.
+ * Automix's models: shipped in the APK and seeded into `filesDir` on first use,
+ * with a GitHub-release fetch only as a recovery path.
  *
- * They are 31 MB between them. Earlier versions downloaded them on demand to
+ * The beat and vocal models are 31 MB between them. Whisper Tiny adds another
+ * ~103 MB for the optional lyric/phrase cross-check. Earlier versions downloaded
+ * the base models on demand to
  * keep the APK smaller, but that made Automix depend on a published release
  * asset; installing a build without one left every transition on a plain
  * crossfade. Now the same bytes ride in `assets/` and are verified by size and
@@ -35,7 +37,13 @@ import java.security.MessageDigest
  */
 object AutomixModels {
 
-    class Model(val fileName: String, val bytes: Long, val sha256: String)
+    class Model(
+        val fileName: String,
+        val bytes: Long,
+        val sha256: String,
+        /** False for a bundled-only asset; there is no release asset to recover it from. */
+        val downloadable: Boolean = true,
+    )
 
     /**
      * The weights come from the latest app release, attached as
@@ -59,9 +67,34 @@ object AutomixModels {
         9_054_206,
         "a2be987b55a29bc149d3a6ae99b08175d81f85ee292a8ea21f96c3a473bc94cb",
     )
-    private val ALL = listOf(BEAT, VOCALS)
 
-    /** Both models together, for the settings line that says what is being fetched. */
+    /**
+     * Whisper Tiny, used only to timestamp sung phrases for the ZeXa #2 loop
+     * check. Bundled only: these files are not published as release assets, and
+     * a missing copy simply leaves the existing vocal mask in charge.
+     */
+    val WHISPER_ENCODER = Model(
+        WhisperTracker.ENCODER_ASSET,
+        12_937_772,
+        "d24fb083ae3b1041fc24e97971d60e280c9342201fbb67b0ab428a8b4a51a434",
+        downloadable = false,
+    )
+    val WHISPER_DECODER = Model(
+        WhisperTracker.DECODER_ASSET,
+        89_855_401,
+        "d2fece8dd42771f1df975c6c0445770d0c292bf7547c2cae04a6c0cc57540925",
+        downloadable = false,
+    )
+    val WHISPER_TOKENS = Model(
+        WhisperTracker.TOKENS_ASSET,
+        816_730,
+        "b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126",
+        downloadable = false,
+    )
+    private val ALL = listOf(BEAT, VOCALS)
+    private val WHISPER = listOf(WHISPER_ENCODER, WHISPER_DECODER, WHISPER_TOKENS)
+
+    /** Both base models together, for the settings line that says what is being fetched. */
     val totalBytes: Long = ALL.sumOf { it.bytes }
 
     sealed interface State {
@@ -119,7 +152,7 @@ object AutomixModels {
     fun path(model: Model): String {
         val file = fileFor(model) ?: throw FileNotFoundException("AutomixModels.install was never called")
         if (isPresent(model)) return file.absolutePath
-        request(force = false)
+        if (model.downloadable) request(force = false)
         throw FileNotFoundException("${model.fileName} has not been downloaded yet")
     }
 
@@ -134,7 +167,7 @@ object AutomixModels {
     fun delete(): Boolean {
         synchronized(lock) {
             if (job?.isActive == true) return false
-            for (model in ALL) {
+            for (model in ALL + WHISPER) {
                 fileFor(model)?.let { file ->
                     file.delete()
                     File(file.parentFile, "${model.fileName}.part").delete()
@@ -155,7 +188,7 @@ object AutomixModels {
     private fun seedBundledModels() {
         synchronized(seedLock) {
             val context = appContext ?: return
-            for (model in ALL) {
+            for (model in ALL + WHISPER) {
                 val target = fileFor(model) ?: continue
                 if (target.length() == model.bytes) continue
                 val part = File(target.parentFile, "${model.fileName}.part")
@@ -229,7 +262,7 @@ object AutomixModels {
     }
 
     private fun fetchMissing() {
-        val missing = ALL.filterNot(::isPresent)
+        val missing = ALL.filter { it.downloadable }.filterNot(::isPresent)
         val total = missing.sumOf { it.bytes }.toFloat()
         var done = 0L
         _state.value = State.Downloading(0f)

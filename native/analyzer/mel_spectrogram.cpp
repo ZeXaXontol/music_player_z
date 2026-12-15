@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <limits>
 #include <vector>
 
 namespace bitchord::smart {
@@ -212,6 +213,118 @@ BeatSpectrogram ComputeBeatSpectrogram(
         std::log1p(kLogMultiplier * std::max(energy, kAmplitudeFloor))
       );
     }
+  }
+  return result;
+}
+
+
+namespace {
+
+std::vector<std::vector<double>> WhisperFilterbank() {
+  const size_t bins = kWhisperFft / 2 + 1;
+  const double fmin = 0.0;
+  const double fmax = kWhisperSampleRate / 2.0;
+  const double mel_min = HzToMel(fmin);
+  const double mel_max = HzToMel(fmax);
+  std::vector<double> edges(kWhisperMels + 2);
+  for (size_t index = 0; index < edges.size(); ++index) {
+    edges[index] = MelToHz(
+      mel_min + (mel_max - mel_min) * static_cast<double>(index) / (kWhisperMels + 1)
+    );
+  }
+  std::vector<double> frequencies(bins);
+  for (size_t bin = 0; bin < bins; ++bin) {
+    frequencies[bin] = static_cast<double>(bin) * kWhisperSampleRate / kWhisperFft;
+  }
+  std::vector<std::vector<double>> weights(kWhisperMels, std::vector<double>(bins, 0.0));
+  for (size_t mel = 0; mel < kWhisperMels; ++mel) {
+    const double lower = edges[mel];
+    const double centre = edges[mel + 1];
+    const double upper = edges[mel + 2];
+    for (size_t bin = 0; bin < bins; ++bin) {
+      const double rising = centre > lower ? (frequencies[bin] - lower) / (centre - lower) : 0.0;
+      const double falling = upper > centre ? (upper - frequencies[bin]) / (upper - centre) : 0.0;
+      weights[mel][bin] = std::max(0.0, std::min(rising, falling));
+    }
+    const double scale = upper > lower ? 2.0 / (upper - lower) : 1.0;
+    for (size_t bin = 0; bin < bins; ++bin) weights[mel][bin] *= scale;
+  }
+  return weights;
+}
+
+}  // namespace
+
+WhisperMel ComputeWhisperLogMel(
+  const std::vector<float>& samples,
+  double sample_rate
+) {
+  WhisperMel result;
+  if (std::abs(sample_rate - kWhisperSampleRate) > 1.0 || samples.empty()) return result;
+
+  std::vector<float> audio(kWhisperSamples, 0.0f);
+  const size_t copied = std::min(samples.size(), audio.size());
+  std::copy(samples.begin(), samples.begin() + copied, audio.begin());
+
+  const size_t pad = kWhisperFft / 2;
+  std::vector<float> padded;
+  padded.reserve(audio.size() + 2 * pad);
+  for (size_t index = pad; index >= 1; --index) padded.push_back(audio[index]);
+  padded.insert(padded.end(), audio.begin(), audio.end());
+  for (size_t index = 1; index <= pad; ++index) padded.push_back(audio[audio.size() - 1 - index]);
+
+  const auto window = HannWindow(kWhisperFft);
+  const auto filters = WhisperFilterbank();
+  const size_t bins = kWhisperFft / 2 + 1;
+
+  result.frames = kWhisperFrames;
+  result.values.assign(kWhisperFrames * kWhisperMels, 0.0f);
+
+  const size_t convolution = 1024;
+  std::vector<std::complex<double>> chirp(kWhisperFft);
+  for (size_t index = 0; index < kWhisperFft; ++index) {
+    chirp[index] = std::polar(1.0, -kPi * static_cast<double>(index * index) / kWhisperFft);
+  }
+  std::vector<std::complex<double>> filterSpectrum(convolution, std::complex<double>(0.0, 0.0));
+  for (size_t index = 0; index < kWhisperFft; ++index) {
+    const auto value = std::polar(1.0, kPi * static_cast<double>(index * index) / kWhisperFft);
+    filterSpectrum[index] += value;
+    if (index > 0) filterSpectrum[convolution - index] += value;
+  }
+  Fft(filterSpectrum);
+
+  std::vector<std::complex<double>> work(convolution);
+  std::vector<double> power(bins);
+  for (size_t frame = 0; frame < kWhisperFrames; ++frame) {
+    const size_t start = frame * kWhisperHop;
+    std::fill(work.begin(), work.end(), std::complex<double>(0.0, 0.0));
+    for (size_t index = 0; index < kWhisperFft; ++index) {
+      work[index] = chirp[index] * (padded[start + index] * window[index]);
+    }
+    Fft(work);
+    for (size_t index = 0; index < convolution; ++index) work[index] *= filterSpectrum[index];
+    for (auto& value : work) value = std::conj(value);
+    Fft(work);
+    const double scale = 1.0 / static_cast<double>(convolution);
+    for (auto& value : work) value = std::conj(value) * scale;
+
+    for (size_t bin = 0; bin < bins; ++bin) {
+      const auto value = chirp[bin] * work[bin];
+      const double magnitude = std::abs(value);
+      power[bin] = magnitude * magnitude;
+    }
+    for (size_t mel = 0; mel < kWhisperMels; ++mel) {
+      double energy = 0.0;
+      for (size_t bin = 0; bin < bins; ++bin) energy += power[bin] * filters[mel][bin];
+      result.values[mel * kWhisperFrames + frame] =
+          static_cast<float>(std::log10(std::max(energy, 1e-10)));
+    }
+  }
+
+  double maximum = -std::numeric_limits<double>::infinity();
+  for (float value : result.values) maximum = std::max(maximum, static_cast<double>(value));
+  maximum -= 8.0;
+  for (float& value : result.values) {
+    value = static_cast<float>((std::max(static_cast<double>(value), maximum) + 4.0) / 4.0);
   }
   return result;
 }

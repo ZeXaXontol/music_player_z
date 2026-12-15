@@ -28,6 +28,7 @@ add_library(bitchord_analysis SHARED
     ${BITCHORD_NATIVE_DIR}/analyzer/vocal_spectrogram.cpp
     jni/analysis_jni.cpp
     jni/mel_jni.cpp
+    jni/whisper_jni.cpp
     jni/vocal_jni.cpp
 )
 

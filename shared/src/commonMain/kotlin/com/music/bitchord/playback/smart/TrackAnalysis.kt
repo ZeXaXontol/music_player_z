@@ -110,6 +110,16 @@ data class TrackAnalysis(
      */
     val vocalWindows: List<CurveWindow> = emptyList(),
     /**
+     * Phrase boundaries heard by Whisper Tiny over the head/tail windows. Empty
+     * means no evidence, never "nothing is sung".
+     */
+    val speechSpans: List<LoopMix.Span> = emptyList(),
+    /**
+     * Windows over which [speechSpans] are complete. A loop outside them must
+     * fall back to [vocalWindows].
+     */
+    val speechCoverage: List<LoopMix.Span> = emptyList(),
+    /**
      * RMS level over the same windows, at [LEVEL_FRAME_RATE]: fine enough to
      * judge one bar's loudness, which the 240-point [energyCurve] is not.
      */

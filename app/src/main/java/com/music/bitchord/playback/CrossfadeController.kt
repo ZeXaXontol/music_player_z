@@ -2586,6 +2586,9 @@ class CrossfadeController(
         return uri.getQueryParameter("v") == null && uri.authority == "source"
     }
 
+    private fun TrackAnalysis.speechEvidence(): LoopMix.Speech? =
+        if (speechCoverage.isEmpty()) null else LoopMix.Speech(speechSpans, speechCoverage)
+
     /**
      * The loop mix for [current] -> [next], planned once per pair and analysis,
      * or null when the pair gets none (see [loopRefusal]).
@@ -2605,6 +2608,7 @@ class CrossfadeController(
             noteLoopVerdict(pair, null, why)
             return null
         }
+        val engine = AppSettings.automixEngine.value
         askLyrics(current, durationMs)
         askLyrics(next, nextDurationMs)
         val outLyrics = lyricSpans[current.mediaId]
@@ -2613,7 +2617,6 @@ class CrossfadeController(
             noteLoopVerdict(pair, null, "waiting on lyrics")
             return null
         }
-        val engine = AppSettings.automixEngine.value
         val key = "$pair|${engine.name}|${System.identityHashCode(currentAnalysis)}|${System.identityHashCode(nextAnalysis)}"
         val cached = loopPlanned
         // Kept while its loop is still far enough ahead to set up; a seek past
@@ -2630,13 +2633,20 @@ class CrossfadeController(
             earliestOutSec = player.currentPosition / 1000.0 + LOOP_SETUP_SECONDS,
             sungOut = outLyrics.spans,
             sungIn = inLyrics.spans,
+            speechOut = if (engine == AutomixEngine.ZEXA_TWO) currentAnalysis.speechEvidence() else null,
+            speechIn = if (engine == AutomixEngine.ZEXA_TWO) nextAnalysis.speechEvidence() else null,
             engine = engine,
             why = why,
         )
         loopPlanKey = key
         loopPlanned = plan
         val lyricsNote = "lyrics ${if (outLyrics.spans != null) "out" else "-"}/${if (inLyrics.spans != null) "in" else "-"}"
-        noteLoopVerdict(pair, plan, if (plan == null) "$why; $lyricsNote" else null)
+        val speechNote = if (engine == AutomixEngine.ZEXA_TWO) {
+            "speech ${currentAnalysis.speechCoverage.size}/${nextAnalysis.speechCoverage.size}"
+        } else {
+            "speech off"
+        }
+        noteLoopVerdict(pair, plan, if (plan == null) "$why; $lyricsNote; $speechNote" else null)
         return plan
     }
 
@@ -2661,6 +2671,7 @@ class CrossfadeController(
         fun side(pick: LoopMix.Pick): String {
             val by = when (pick.checkedBy) {
                 LoopMix.Check.LYRICS -> "lyrics"
+                LoopMix.Check.WHISPER -> "whisper"
                 LoopMix.Check.MASK -> "mask"
                 LoopMix.Check.LYRICS_AND_MASK -> "lyrics + mask"
             }

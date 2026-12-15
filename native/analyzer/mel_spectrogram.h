@@ -55,6 +55,13 @@ inline constexpr size_t kBeatSpectrogramFft = 1024;
 // 20 ms exactly, so the model's frame rate is 50 per second.
 inline constexpr size_t kBeatSpectrogramHop = 441;
 
+inline constexpr double kWhisperSampleRate = 16000;
+inline constexpr size_t kWhisperMels = 80;
+inline constexpr size_t kWhisperFft = 400;
+inline constexpr size_t kWhisperHop = 160;
+inline constexpr size_t kWhisperFrames = 3000;
+inline constexpr size_t kWhisperSamples = 480000;
+
 struct BeatSpectrogram {
   // Row-major [frames][kBeatSpectrogramMels], flattened: frame f band b is at
   // index f * kBeatSpectrogramMels + b. Flat because the only consumer hands
@@ -72,6 +79,16 @@ struct BeatSpectrogram {
  * the autocorrelation grid.
  */
 BeatSpectrogram ComputeBeatSpectrogram(
+  const std::vector<float>& samples,
+  double sample_rate
+);
+
+struct WhisperMel {
+  std::vector<float> values;
+  size_t frames = 0;
+};
+
+WhisperMel ComputeWhisperLogMel(
   const std::vector<float>& samples,
   double sample_rate
 );

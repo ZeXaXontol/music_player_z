@@ -108,7 +108,7 @@ object LoopMix {
     const val HIGH_PASS_TO_HZ = 1500.0
 
     /** What said a loop is instrumental: the lyrics, the vocal mask, or the lyrics with the mask past an open line. */
-    enum class Check { LYRICS, MASK, LYRICS_AND_MASK }
+    enum class Check { LYRICS, WHISPER, MASK, LYRICS_AND_MASK }
 
     /**
      * A sung stretch from the lyrics. [certainUntil] is how much of it the lyrics
@@ -117,6 +117,11 @@ object LoopMix {
      * line). The guessed tail is left to the vocal mask.
      */
     data class Span(val start: Double, val end: Double, val certainUntil: Double = end)
+
+    data class Speech(val spans: List<Span>, val coverage: List<Span>) {
+        fun covers(from: Double, to: Double): Boolean =
+            coverage.any { it.start <= from + 1e-6 && it.end >= to - 1e-6 }
+    }
 
     /** One synced lyric line, as [sungSpans] reads it. */
     data class Line(val timeMs: Long, val endMs: Long?, val blank: Boolean)
@@ -173,6 +178,8 @@ object LoopMix {
         earliestOutSec: Double,
         sungOut: List<Span>? = null,
         sungIn: List<Span>? = null,
+        speechOut: Speech? = null,
+        speechIn: Speech? = null,
         outVideo: Boolean = false,
         inVideo: Boolean = false,
         /** The cue-finder generation asking; ZeXa #2 asks for its short-loop plan. */
@@ -206,6 +213,7 @@ object LoopMix {
             candidates = { bars -> loopsBetween(out.tailBeats, outGrid, outFirst, outEnd, bars).asReversed() },
             analysis = out,
             sung = sungOut,
+            speech = speechOut,
             beatSec = outGrid.beatSec,
             count = outCount,
             lengths = outBars,
@@ -221,6 +229,7 @@ object LoopMix {
             candidates = { bars -> loopsBetween(inn.headBeats, inGrid, 0.0, inEnd, bars) },
             analysis = inn,
             sung = sungIn,
+            speech = speechIn,
             beatSec = inGrid.beatSec,
             count = inCount,
             lengths = inBars,
@@ -337,13 +346,15 @@ object LoopMix {
         var loops = 0
         var quiet = 0
         var lyrics = 0
+        var whisper = 0
         var unmasked = 0
         var sung = 0
 
         override fun toString() = if (loops == 0) {
             "no bar lines in the search"
         } else {
-            "$loops loops: $quiet quiet, $lyrics sung (lyrics), $sung sung (mask), $unmasked unmeasured"
+            "$loops loops: $quiet quiet, $lyrics sung (lyrics), $whisper sung (whisper), " +
+                "$sung sung (mask), $unmasked unmeasured"
         }
     }
 
@@ -351,6 +362,7 @@ object LoopMix {
         candidates: (Int) -> List<Loop>,
         analysis: TrackAnalysis,
         sung: List<Span>?,
+        speech: Speech?,
         beatSec: Double,
         count: Rejections,
         lengths: IntArray = LOOP_LENGTHS,
@@ -367,6 +379,15 @@ object LoopMix {
                 if (!loud.isNaN() && (loud < typical * MIN_LOUDNESS || loud <= SILENT_RMS)) {
                     count.quiet++
                     continue
+                }
+                val heardFrom = max(0.0, loop.start - LYRIC_GUARD_SEC)
+                if (speech != null && speech.covers(heardFrom, loop.end)) {
+                    val touching = speech.spans.filter { it.start < loop.end && it.end > heardFrom }
+                    if (touching.isNotEmpty()) {
+                        count.whisper++
+                        continue
+                    }
+                    return Clean(loop.start, loop.end, bars, 0.0, Check.WHISPER)
                 }
                 if (sung != null) {
                     val from = loop.start - LYRIC_GUARD_SEC

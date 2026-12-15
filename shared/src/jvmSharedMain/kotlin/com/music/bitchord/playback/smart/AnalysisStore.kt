@@ -203,6 +203,8 @@ class AnalysisStore(
         val tailBeats: StoredBeats? = null,
         val vocalWindows: List<StoredCurve> = emptyList(),
         val levelWindows: List<StoredCurve> = emptyList(),
+        val speechSpans: List<StoredSpan> = emptyList(),
+        val speechCoverage: List<StoredSpan> = emptyList(),
     ) {
         fun toAnalysis(trackId: String) = TrackAnalysis(
             status = TrackAnalysis.STATUS_READY,
@@ -233,6 +235,8 @@ class AnalysisStore(
             tailBeats = tailBeats?.toSide(),
             vocalWindows = vocalWindows.map { it.toWindow() },
             levelWindows = levelWindows.map { it.toWindow() },
+            speechSpans = speechSpans.map { it.toSpan() },
+            speechCoverage = speechCoverage.map { it.toSpan() },
         )
 
         companion object {
@@ -263,6 +267,8 @@ class AnalysisStore(
                 tailBeats = analysis.tailBeats?.let(StoredBeats::of),
                 vocalWindows = analysis.vocalWindows.map(StoredCurve::of),
                 levelWindows = analysis.levelWindows.map(StoredCurve::of),
+                speechSpans = analysis.speechSpans.map(StoredSpan::of),
+                speechCoverage = analysis.speechCoverage.map(StoredSpan::of),
             )
         }
     }
@@ -310,6 +316,15 @@ class AnalysisStore(
                 window.frameRate,
                 window.values.map { (it.coerceIn(0f, 1f) * 100).roundToInt() },
             )
+        }
+    }
+
+    @Serializable
+    private data class StoredSpan(val start: Double, val end: Double, val certainUntil: Double) {
+        fun toSpan() = LoopMix.Span(start, end, certainUntil)
+
+        companion object {
+            fun of(span: LoopMix.Span) = StoredSpan(round(span.start), round(span.end), round(span.certainUntil))
         }
     }
 

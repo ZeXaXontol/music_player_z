@@ -78,6 +78,12 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
         modelPath = { AutomixModels.path(AutomixModels.VOCALS) },
         inferenceThreads = { AppSettings.automixPerformanceMode.value.inferenceThreads },
     )
+    private val whisper = WhisperTracker(
+        encoderPath = { AutomixModels.path(AutomixModels.WHISPER_ENCODER) },
+        decoderPath = { AutomixModels.path(AutomixModels.WHISPER_DECODER) },
+        tokensPath = { AutomixModels.path(AutomixModels.WHISPER_TOKENS) },
+        inferenceThreads = { AppSettings.automixPerformanceMode.value.inferenceThreads },
+    )
 
     init {
         // The shared trackers report model failures and their timings through
@@ -493,6 +499,7 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
                 if (running.isEmpty()) {
                     tracker.release()
                     vocals.release()
+                    whisper.release()
                 }
             }
         }
@@ -1091,7 +1098,8 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
             // standing in. A result assembled out of a half-finished analysis
             // is worse than none.
             if (stopped) return WholeTrack(null)
-            region(openSource, from, to, features)?.let(regions::add)
+            val wantSpeech = WhisperSpectrogram.available && (from <= 0.001 || from >= effectiveDuration - 90.0)
+            region(openSource, from, to, features, wantSpeech = wantSpeech)?.let(regions::add)
         }
         if (stopped) return WholeTrack(null)
 
@@ -1154,6 +1162,8 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
                 tailBeats = tailSide,
                 vocalWindows = regions.mapNotNull { it.vocalWindow },
                 levelWindows = regions.mapNotNull { it.levelWindow },
+                speechSpans = mergeSpans(regions.mapNotNull { it.speechSpans }.flatten()),
+                speechCoverage = mergeSpans(regions.mapNotNull { it.speechCoverage }),
             )
         return WholeTrack(crosscheck(analysis))
     }
@@ -1226,6 +1236,8 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
         val vocalWindow: CurveWindow? = null,
         /** RMS level over this window, for the loop mix's loudness check. */
         val levelWindow: CurveWindow? = null,
+        val speechSpans: List<LoopMix.Span>? = null,
+        val speechCoverage: LoopMix.Span? = null,
     )
 
     /**
@@ -1341,6 +1353,7 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
         endSeconds: Double,
         features: TrackFeatures.Features?,
         deriveFeatures: Boolean = false,
+        wantSpeech: Boolean = false,
     ): Region? {
         val decoded = openSource()?.use { AudioDecoder.decodeRegionStereo(it, startSeconds, endSeconds) { stopped } }
             ?: run {
@@ -1370,6 +1383,7 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
         val inputs = regionInputs(stereo, seconds, deriveFeatures)
 
         val vocalValues = if (features != null) vocalValues(stereo) else null
+        val speech = if (wantSpeech) speechValues(stereo, seconds, actualStart) else null
         return Region(
             grid = inputs.forModel?.let { tracker.track(it, offsetSeconds = actualStart) },
             vocalMask = if (features != null && vocalValues != null) vocalMask(vocalValues, features, actualStart) else null,
@@ -1378,6 +1392,8 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
             start = actualStart,
             vocalWindow = vocalValues?.let { CurveWindow(actualStart, VocalSpectrogram.frameRate, it) },
             levelWindow = if (features != null) levelCurve(stereo, actualStart) else null,
+            speechSpans = speech?.spans,
+            speechCoverage = speech?.coverage,
         )
     }
 
@@ -1460,6 +1476,39 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
      * below the policy's own VOCAL_ACTIVE_THRESHOLD, so unmeasured material can never trip vocal
      * logic in either direction.
      */
+    private class Speech(val spans: List<LoopMix.Span>?, val coverage: LoopMix.Span?)
+
+    private fun speechValues(stereo: AudioDecoder.StereoPcm, seconds: Double, actualStart: Double): Speech? {
+        val heard = minOf(seconds, 30.0)
+        val samples = (heard * stereo.sampleRate).toInt().coerceAtMost(stereo.left.size)
+        if (samples <= 0) return null
+        val mono = FloatArray(samples) { index -> (stereo.left[index] + stereo.right[index]) * 0.5f }
+        val resampled = if (abs(stereo.sampleRate - WhisperSpectrogram.sampleRate) > 1.0) {
+            MelSpectrogram.resample(mono, stereo.sampleRate, WhisperSpectrogram.sampleRate.toDouble())
+        } else {
+            mono
+        } ?: return null
+        val spans = whisper.spans(resampled, WhisperSpectrogram.sampleRate.toDouble(), heard) ?: return null
+        return Speech(spans, LoopMix.Span(actualStart, actualStart + heard))
+    }
+
+    private fun mergeSpans(spans: List<LoopMix.Span>): List<LoopMix.Span> {
+        if (spans.size <= 1) return spans
+        val sorted = spans.sortedBy { it.start }
+        val merged = ArrayList<LoopMix.Span>()
+        var current = sorted.first()
+        for (next in sorted.drop(1)) {
+            if (next.start <= current.end + 0.05) {
+                current = LoopMix.Span(current.start, max(current.end, next.end))
+            } else {
+                merged += current
+                current = next
+            }
+        }
+        merged += current
+        return merged
+    }
+
     private fun vocalValues(stereo: AudioDecoder.StereoPcm): FloatArray? {
         if (!VocalSpectrogram.available) return null
         // [VocalTracker.track] refuses anything wider than its graph, so a window that came back a
@@ -1606,6 +1655,7 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
         discarded.clear()
         tracker.release()
         vocals.release()
+        whisper.release()
     }
 
     private companion object {
